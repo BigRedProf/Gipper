@@ -6,6 +6,7 @@
 /src/.vs
 *.suo
 *.user
+.github/
 
 # ignore output directories
 [Oo]bj/
