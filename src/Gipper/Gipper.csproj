@@ -3,6 +3,7 @@
   <PropertyGroup>
     <MinimumVisualStudioVersion>15.0</MinimumVisualStudioVersion>
     <VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">11.0</VisualStudioVersion>
+    <VSInstallDir Condition="'$(VSInstallDir)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\devenv.exe')">C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\</VSInstallDir>
     <VSInstallDir Condition="'$(VSInstallDir)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\devenv.exe')">C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\</VSInstallDir>
     <VSToolsPath Condition="'$(VSToolsPath)' == ''">$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)</VSToolsPath>
     <FileUpgradeFlags>
@@ -110,7 +111,7 @@
     <Reference Include="Microsoft.VisualStudio.OLE.Interop" />
     <Reference Include="Microsoft.VisualStudio.Shell.15.0, Version=15.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>..\..\..\..\..\..\Program Files (x86)\Microsoft Visual Studio\2017\Community\Common7\IDE\PublicAssemblies\Microsoft.VisualStudio.Shell.15.0.dll</HintPath>
+      <HintPath>$(VSInstallDir)PublicAssemblies\Microsoft.VisualStudio.Shell.15.0.dll</HintPath>
     </Reference>
     <Reference Include="Microsoft.VisualStudio.Shell.Framework, Version=17.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
       <SpecificVersion>False</SpecificVersion>
