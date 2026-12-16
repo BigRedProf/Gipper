@@ -34,7 +34,8 @@ task launch
 | --- | --- |
 | `task --list` | List commands |
 | `task build` | Restore, then build the extension and its .vsix |
-| `task verify` | Canonical pre-merge check; currently a clean build (no tests yet) |
+| `task verify` | Canonical pre-merge check: a clean build plus the unit tests |
+| `task test` | Run the unit tests in `tests/Gipper.Tests` |
 | `task launch` | Build, install into the VS experimental instance and start it (like F5) |
 | `task package` | Build Release and stage the .vsix under `artifacts/deploy/` |
 | `task deploy` | Install the Release build into your everyday Visual Studio |
@@ -43,7 +44,8 @@ task launch
 
 The **experimental instance** is a sandboxed copy of Visual Studio with its own
 settings and extensions, so a broken build never affects your everyday Visual
-Studio. There are no automated tests: try changes there.
+Studio. Unit tests cover only logic without Visual Studio dependencies, so try
+changes there.
 
 ## Deploying for daily use
 

@@ -42,6 +42,7 @@ namespace Gipper
 	// This attribute registers a tool window exposed by this package.
 	[ProvideToolWindow(typeof(OpenFilesToolWindowPane))]
 	[ProvideToolWindow(typeof(FileNavigatorToolWindowPane))]
+	[ProvideToolWindow(typeof(Gipper.ProjectWindow.ProjectWindowPane), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.SolutionExplorer)]
 	[Guid(GuidList.guidGipperPackagePkgString)]
 	public sealed class GipperPackage : Package43
 	{
@@ -110,6 +111,8 @@ namespace Gipper
 			// Add our tool windows
 			AddToolWindow(PkgCmdIDList.cmdidGipperOpenFilesToolWindow, typeof(OpenFilesToolWindowPane));
 			AddToolWindow(PkgCmdIDList.cmdidGipperFileNavigatorWindow, typeof(FileNavigatorToolWindowPane));
+			AddToolWindow(PkgCmdIDList.cmdidGipperProjectWindow, typeof(Gipper.ProjectWindow.ProjectWindowPane),
+				pane => ((Gipper.ProjectWindow.ProjectWindowPane) pane).StartNewSearch());
 		}
 		#endregion
 

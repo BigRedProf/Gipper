@@ -18,9 +18,11 @@ Studio is open and never closes Visual Studio. Use `task doctor` for toolchain
 diagnostics and `task --list` for all commands. Task owns orchestration; keep
 simple commands in Taskfile.yml and reserve `script/*.ps1` for multi-step work.
 
-There are no automated tests. `task verify` is a clean build. Never claim that
-compilation verifies editor or UI behavior; say what the user should check in
-the experimental instance.
+`task verify` is a clean build plus `task test`: xunit tests in
+`tests/Gipper.Tests` (net8.0) for code that has no Visual Studio dependency,
+such as Project Window matching, compiled in by linking the source files. Keep
+such logic free of VS types so it stays testable. Neither verifies editor or UI
+behavior; say what the user should check in the experimental instance.
 
 ## What this is
 

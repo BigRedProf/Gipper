@@ -68,7 +68,7 @@ namespace Gipper
 			_menuCommandService.AddCommand(menuCommand);
 		}
 
-		protected void AddToolWindow(uint cmdId, Type toolWindowPaneType)
+		protected void AddToolWindow(uint cmdId, Type toolWindowPaneType, Action<ToolWindowPane> afterShow = null)
 		{
 			CommandID commandId = new CommandID(GuidList.guidGipperPackageCmdSet, (int) cmdId);
 			MenuCommand menuCommand = new MenuCommand(
@@ -83,6 +83,7 @@ namespace Gipper
 					);
 					IVsWindowFrame frame = (IVsWindowFrame) pane.Frame;
 					ErrorHandler.ThrowOnFailure(frame.Show());
+					afterShow?.Invoke(pane);
 				},
 				commandId
 			);

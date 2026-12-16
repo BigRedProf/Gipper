@@ -55,12 +55,19 @@ tasks:
     cmds:
       - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Build /p:Configuration=${BRP_DOTNET_CONFIGURATION:-Debug}'
 
+  test:
+    # Unit tests for the Visual Studio-independent code (tests/Gipper.Tests).
+    # Editor and UI behavior still needs a manual check: `task launch`.
+    desc: Run unit tests (no rebuild)
+    deps: [build]
+    cmds:
+      - dotnet test tests/Gipper.Tests/Gipper.Tests.csproj -c ${BRP_DOTNET_CONFIGURATION:-Debug} --nologo --no-build --no-restore
+
   verify:
-    # There are no automated tests yet, so "everything required before merging"
-    # is a clean build. Add `test` here when a test project exists.
     desc: Everything required before merging (the canonical success criterion)
     cmds:
       - task: build
+      - task: test
 
   launch:
     # The inner development loop: build, then install into the Visual Studio
@@ -91,10 +98,10 @@ tasks:
       - '{{.PWSH}} script/deploy.ps1'
 
   clean:
-    desc: Remove build outputs, deployment packages and deployment backups
+    desc: Remove build outputs, test outputs, deployment packages and backups
     cmds:
       - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Clean /p:Configuration=${BRP_DOTNET_CONFIGURATION:-Debug}'
-      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force src/Gipper/bin, src/Gipper/obj, artifacts -ErrorAction SilentlyContinue"
+      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force src/Gipper/bin, src/Gipper/obj, tests/Gipper.Tests/bin, tests/Gipper.Tests/obj, artifacts -ErrorAction SilentlyContinue"
 
   doctor:
     desc: Tool and version diagnostics (checks Task, PowerShell, Visual Studio/MSBuild)
@@ -103,8 +110,8 @@ tasks:
 # -----------------------------------------------------------------------------
 # NOT DEFINED HERE, DELIBERATELY
 #
-# test — there is no test project yet. Testing is manual: `task launch`, then
-# exercise the feature in the experimental instance.
+# UI tests — editor and tool-window behavior is tested by hand: `task launch`,
+# then exercise the feature in the experimental instance.
 #
 # publish/release — Gipper is not published to the Visual Studio Marketplace.
 # `task deploy` installs it into your own everyday Visual Studio.

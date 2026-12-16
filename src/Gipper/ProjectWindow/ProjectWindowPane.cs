@@ -1,0 +1,60 @@
+using System;
+using System.Runtime.InteropServices;
+
+using Microsoft.VisualStudio.Shell;
+
+namespace Gipper.ProjectWindow
+{
+	/// <summary>
+	/// Project Window: a keyboard-first list of the solution's files, filtered as you type. See
+	/// docs/project-window.md.
+	/// </summary>
+	[Guid("6B1F4C1E-3E0A-4B8E-9C61-0D4B2C7A9E15")]
+	public sealed class ProjectWindowPane : ToolWindowPane
+	{
+		#region fields
+		private SolutionFileIndex _index;
+		private ProjectWindowControl _control;
+		#endregion
+
+		#region constructors
+		public ProjectWindowPane()
+			: base(null)
+		{
+			Caption = "Project Window";
+		}
+		#endregion
+
+		#region methods
+		/// <summary>Clears the filter and puts the keyboard in it, ready for a new search.</summary>
+		public void StartNewSearch()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			_control?.StartNewSearch();
+		}
+		#endregion
+
+		#region ToolWindowPane methods
+		protected override void OnCreate()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			base.OnCreate();
+
+			_index = new SolutionFileIndex(ThreadHelper.JoinableTaskFactory);
+			_control = new ProjectWindowControl(_index);
+			Content = _control;
+		}
+
+		protected override void Dispose(bool disposing)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			if(disposing && _index != null)
+			{
+				_index.Dispose();
+				_index = null;
+			}
+			base.Dispose(disposing);
+		}
+		#endregion
+	}
+}

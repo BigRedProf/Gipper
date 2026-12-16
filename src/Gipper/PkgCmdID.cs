@@ -23,5 +23,6 @@ namespace Gipper
 		public const uint cmdidRunSolution = 0x10F;
 		public const uint cmdidShowClassifications = 0x110;
 		public const uint cmdidTileFloatingToolWindows = 0x111;
+		public const uint cmdidGipperProjectWindow = 0x112;
 	};
 }

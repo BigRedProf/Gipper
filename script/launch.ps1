@@ -18,6 +18,8 @@ Steps, and why each one is needed:
      install does not.
   5. Launch the experimental instance with Gipper's own solution open, so there
      is C# on screen to check the syntax styling against.
+  6. Apply personal shortcuts from GIPPER_EXP_KEYBINDINGS, if set (see
+     exp-keybindings.ps1).
 
 	pwsh -File script/launch.ps1 [-Configuration Debug] [-Path <file-or-solution>]
 #>
@@ -138,3 +140,10 @@ $launched = Start-Process -FilePath $devenv -PassThru -ArgumentList @(
 
 Write-Host ""
 Write-Host "[launch] OK: experimental instance running (pid $($launched.Id)) with $Path"
+
+# --- 6. Personal shortcuts --------------------------------------------------
+if ($env:GIPPER_EXP_KEYBINDINGS)
+{
+	Write-Step "Applying GIPPER_EXP_KEYBINDINGS"
+	& "$PSScriptRoot\exp-keybindings.ps1" -ProcessId $launched.Id
+}
