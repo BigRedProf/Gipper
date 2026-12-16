@@ -20,6 +20,7 @@
 		<Compile Include="..\..\src\Gipper\ProjectWindow\SolutionFile.cs" Link="Linked\SolutionFile.cs" />
 		<Compile Include="..\..\src\Gipper\ProjectWindow\WordSplitter.cs" Link="Linked\WordSplitter.cs" />
 		<Compile Include="..\..\src\Gipper\ProjectWindow\FileMatcher.cs" Link="Linked\FileMatcher.cs" />
+		<Compile Include="..\..\src\Gipper\ProjectWindow\FolderFileLister.cs" Link="Linked\FolderFileLister.cs" />
 	</ItemGroup>
 
 	<ItemGroup>

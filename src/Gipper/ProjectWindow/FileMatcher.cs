@@ -25,11 +25,12 @@ namespace Gipper.ProjectWindow
 		public static IReadOnlyList<FileMatch> Match(string query, IEnumerable<SolutionFile> files)
 		{
 			string[] terms = SplitQuery(query);
+			var segmentCache = new SegmentCache();
 
 			var matches = new List<FileMatch>();
 			foreach(SolutionFile file in files)
 			{
-				FileMatch match = MatchFile(terms, file);
+				FileMatch match = MatchFile(terms, file, segmentCache);
 				if(match != null)
 					matches.Add(match);
 			}
@@ -42,7 +43,7 @@ namespace Gipper.ProjectWindow
 		/// <summary>Matches one file, returning null when it does not match.</summary>
 		public static FileMatch MatchFile(string query, SolutionFile file)
 		{
-			return MatchFile(SplitQuery(query), file);
+			return MatchFile(SplitQuery(query), file, new SegmentCache());
 		}
 		#endregion
 
@@ -52,7 +53,7 @@ namespace Gipper.ProjectWindow
 			return (query ?? string.Empty).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
 		}
 
-		private static FileMatch MatchFile(string[] terms, SolutionFile file)
+		private static FileMatch MatchFile(string[] terms, SolutionFile file, SegmentCache segmentCache)
 		{
 			var nameHighlights = new SortedSet<int>();
 			var directoryHighlights = new SortedSet<int>();
@@ -61,7 +62,7 @@ namespace Gipper.ProjectWindow
 			foreach(string term in terms)
 			{
 				bool matched = term.IndexOf('/') >= 0 || term.IndexOf('\\') >= 0
-					? TryMatchPathTerm(term, file, nameHighlights, directoryHighlights, ref skippedWords)
+					? TryMatchPathTerm(term, file, segmentCache, nameHighlights, directoryHighlights, ref skippedWords)
 					: TryMatchNameTerm(term, file.FileName, file.FileNameWordStarts, 0, nameHighlights, ref skippedWords);
 
 				if(!matched)
@@ -75,7 +76,11 @@ namespace Gipper.ProjectWindow
 			string term, string text, int[] wordStarts, int highlightOffset,
 			ISet<int> highlights, ref int skippedWords)
 		{
-			HumpResult result = HumpMatcher.Match(term, text, wordStarts);
+			return TryAddResult(HumpMatcher.Match(term, text, wordStarts), highlightOffset, highlights, ref skippedWords);
+		}
+
+		private static bool TryAddResult(HumpResult result, int highlightOffset, ISet<int> highlights, ref int skippedWords)
+		{
 			if(result == null)
 				return false;
 
@@ -86,7 +91,7 @@ namespace Gipper.ProjectWindow
 		}
 
 		private static bool TryMatchPathTerm(
-			string term, SolutionFile file, ISet<int> nameHighlights, ISet<int> directoryHighlights,
+			string term, SolutionFile file, SegmentCache segmentCache, ISet<int> nameHighlights, ISet<int> directoryHighlights,
 			ref int skippedWords)
 		{
 			string[] parts = term.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
@@ -101,7 +106,7 @@ namespace Gipper.ProjectWindow
 				for(int i = nextSegment; i <= segments.Count && !matched; ++i)
 				{
 					matched = i < segments.Count
-						? TryMatchNameTerm(part, segments[i].Text, segments[i].WordStarts, segments[i].Offset, directoryHighlights, ref skippedWords)
+						? TryAddResult(segmentCache.Match(part, segments[i]), segments[i].Offset, directoryHighlights, ref skippedWords)
 						: TryMatchNameTerm(part, file.FileName, file.FileNameWordStarts, 0, nameHighlights, ref skippedWords);
 
 					if(matched)
@@ -136,6 +141,31 @@ namespace Gipper.ProjectWindow
 			return string.Compare(a.File.Directory, b.File.Directory, StringComparison.OrdinalIgnoreCase);
 		}
 		#endregion
+	}
+
+	/// <summary>
+	/// Hump results for directory names during one <see cref="FileMatcher.Match"/>. Thousands of files share a few
+	/// hundred directory names, so path terms match each name once rather than once per file.
+	/// </summary>
+	internal sealed class SegmentCache
+	{
+		private readonly Dictionary<string, Dictionary<string, HumpResult>> _byPart = new Dictionary<string, Dictionary<string, HumpResult>>();
+
+		public HumpResult Match(string part, SolutionFile.Segment segment)
+		{
+			if(!_byPart.TryGetValue(part, out Dictionary<string, HumpResult> bySegment))
+			{
+				bySegment = new Dictionary<string, HumpResult>(StringComparer.Ordinal);
+				_byPart.Add(part, bySegment);
+			}
+
+			if(!bySegment.TryGetValue(segment.Text, out HumpResult result))
+			{
+				result = HumpMatcher.Match(part, segment.Text, segment.WordStarts);
+				bySegment.Add(segment.Text, result);
+			}
+			return result;
+		}
 	}
 
 	/// <summary>A file that matched a query, with the character positions to highlight.</summary>

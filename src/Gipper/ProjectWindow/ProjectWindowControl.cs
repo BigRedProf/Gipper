@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -12,6 +13,7 @@ using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using Microsoft.VisualStudio.Threading;
 
 namespace Gipper.ProjectWindow
 {
@@ -22,20 +24,28 @@ namespace Gipper.ProjectWindow
 	internal sealed class ProjectWindowControl : DockPanel
 	{
 		#region fields
-		// Refreshing on every activation would be wasteful; events keep the list current, this is a safety net.
-		private static readonly TimeSpan ActivationRefreshInterval = TimeSpan.FromSeconds(30);
-
 		private readonly SolutionFileIndex _index;
+		private readonly JoinableTaskFactory _joinableTaskFactory;
 		private readonly TextBox _filter;
-		private readonly ListBox _list;
+		private readonly FileListView _list;
 		private readonly TextBlock _status;
-		private DateTime _lastActivationRefresh = DateTime.MinValue;
+
+		// What the list shows: the files and query it was computed from, and the result.
+		private IReadOnlyList<SolutionFile> _shownFiles;
+		private string _shownQuery = string.Empty;
+		private IReadOnlyList<FileMatch> _shownMatches = new FileMatch[0];
+
+		private string _lastFilterTiming;
+
+		// Incremented per filter request, so only the latest background result is shown.
+		private int _filterVersion;
 		#endregion
 
 		#region constructors
-		public ProjectWindowControl(SolutionFileIndex index)
+		public ProjectWindowControl(SolutionFileIndex index, JoinableTaskFactory joinableTaskFactory)
 		{
 			_index = index;
+			_joinableTaskFactory = joinableTaskFactory;
 
 			SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
 			SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
@@ -67,29 +77,15 @@ namespace Gipper.ProjectWindow
 			SetDock(_status, Dock.Bottom);
 			Children.Add(_status);
 
-			_list = new ListBox
-			{
-				Focusable = false,
-				BorderThickness = new Thickness(0),
-				Background = Brushes.Transparent,
-				HorizontalContentAlignment = HorizontalAlignment.Stretch,
-				ItemContainerStyle = CreateItemStyle(),
-				ItemTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(MatchRow)) },
-			};
-			_list.SetResourceReference(Control.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
-			ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
-			VirtualizingPanel.SetIsVirtualizing(_list, true);
-			VirtualizingPanel.SetVirtualizationMode(_list, VirtualizationMode.Recycling);
+			_list = new FileListView();
 			_list.PreviewMouseLeftButtonUp += (sender, e) => FocusFilter();
-			_list.MouseDoubleClick += (sender, e) => OpenSelected(stayHere: false);
+			_list.ItemActivated += (sender, e) => OpenSelected(stayHere: false);
 			Children.Add(_list);
 
 			// Wherever focus lands in the window (a click, Visual Studio activating it), send it to the filter.
 			IsKeyboardFocusWithinChanged += (sender, e) =>
 			{
-				if((bool) e.NewValue)
-					OnActivated();
-				else
+				if(!(bool) e.NewValue)
 					StartOver(); // each visit starts a new search, as in Source Insight
 			};
 			GotKeyboardFocus += (sender, e) =>
@@ -100,7 +96,8 @@ namespace Gipper.ProjectWindow
 			Focusable = true;
 
 			_index.FilesChanged += (sender, e) => ApplyFilter(keepSelection: true);
-			ApplyFilter(keepSelection: false);
+			_index.IsListingChanged += (sender, e) => UpdateStatus();
+			ApplyFilterNow(keepSelection: false);
 		}
 		#endregion
 
@@ -118,17 +115,7 @@ namespace Gipper.ProjectWindow
 			if(_filter.Text.Length > 0)
 				_filter.Clear(); // TextChanged reapplies the filter and selects the first file
 			else
-				Select(_list.Items.Count == 0 ? -1 : 0);
-		}
-
-		private void OnActivated()
-		{
-			ThreadHelper.ThrowIfNotOnUIThread();
-			if(DateTime.UtcNow - _lastActivationRefresh > ActivationRefreshInterval)
-			{
-				_lastActivationRefresh = DateTime.UtcNow;
-				_index.RequestRefresh(TimeSpan.Zero);
-			}
+				Select(0);
 		}
 
 		private void FocusFilter()
@@ -137,12 +124,74 @@ namespace Gipper.ProjectWindow
 			Keyboard.Focus(_filter);
 		}
 
+		/// <summary>
+		/// Filters on a background thread and shows the result when it is still the latest, so typing never waits for
+		/// matching. Typing more characters refines the shown matches instead of starting over.
+		/// </summary>
 		private void ApplyFilter(bool keepSelection)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+
+			string query = _filter.Text;
+			IReadOnlyList<SolutionFile> files = _index.Files;
+			IEnumerable<SolutionFile> candidates = GetCandidates(query, files);
+			int version = ++_filterVersion;
+
+			_ = _joinableTaskFactory.RunAsync(async () =>
+			{
+				var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+				await TaskScheduler.Default;
+				IReadOnlyList<FileMatch> matches = FileMatcher.Match(query, candidates);
+				TimeSpan matchTime = stopwatch.Elapsed;
+				await _joinableTaskFactory.SwitchToMainThreadAsync();
+				if(version == _filterVersion)
+				{
+					Show(query, files, matches, keepSelection);
+
+					// Idle priority runs after layout and rendering: the time until the result is on screen.
+					await _joinableTaskFactory.WithPriority(VsTaskRunContext.UIThreadIdlePriority).SwitchToMainThreadAsync(alwaysYield: true);
+					_lastFilterTiming = $"last filter: matched in {matchTime.TotalMilliseconds:N0} ms, on screen in {stopwatch.Elapsed.TotalMilliseconds:N0} ms";
+					UpdateStatus();
+				}
+			});
+		}
+
+		/// <summary>Filters right away, on the UI thread: for when the result is needed now.</summary>
+		private void ApplyFilterNow(bool keepSelection)
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+
+			string query = _filter.Text;
+			IReadOnlyList<SolutionFile> files = _index.Files;
+			++_filterVersion; // supersedes any background result still on its way
+			Show(query, files, FileMatcher.Match(query, GetCandidates(query, files)), keepSelection);
+		}
+
+		private bool IsShowing(string query) => query == _shownQuery && ReferenceEquals(_index.Files, _shownFiles);
+
+		/// <summary>
+		/// The files worth matching against <paramref name="query"/>. When it only adds to the query on show (and
+		/// adds no path separator, which widens a term to directories), every match is among the shown matches.
+		/// </summary>
+		private IEnumerable<SolutionFile> GetCandidates(string query, IReadOnlyList<SolutionFile> files)
+		{
+			if(ReferenceEquals(files, _shownFiles) && _shownQuery.Length > 0
+				&& query.StartsWith(_shownQuery, StringComparison.Ordinal)
+				&& query.IndexOfAny(new[] { '/', '\\' }, _shownQuery.Length) < 0)
+			{
+				return _shownMatches.Select(match => match.File).ToArray();
+			}
+			return files;
+		}
+
+		private void Show(string query, IReadOnlyList<SolutionFile> files, IReadOnlyList<FileMatch> matches, bool keepSelection)
 		{
 			string selectedPath = keepSelection ? (_list.SelectedItem as FileMatch)?.File.FullPath : null;
 
-			IReadOnlyList<FileMatch> matches = FileMatcher.Match(_filter.Text, _index.Files);
-			_list.ItemsSource = matches;
+			_shownQuery = query;
+			_shownFiles = files;
+			_shownMatches = matches;
+			_list.Items = matches;
 
 			int selectedIndex = 0;
 			if(selectedPath != null)
@@ -156,38 +205,36 @@ namespace Gipper.ProjectWindow
 					}
 				}
 			}
-			Select(matches.Count == 0 ? -1 : selectedIndex);
+			Select(selectedIndex);
+			UpdateStatus();
+		}
 
-			_status.Text = _index.Files.Count == 0
-				? "No solution files"
-				: matches.Count == _index.Files.Count
-					? $"{matches.Count:N0} files"
-					: $"{matches.Count:N0} of {_index.Files.Count:N0} files";
+		private void UpdateStatus()
+		{
+			int total = _shownFiles?.Count ?? 0;
+			int shown = _shownMatches.Count;
+			string text = total == 0
+				? (_index.IsListing ? "Listing files…" : "No files")
+				: shown == total ? $"{total:N0} files" : $"{shown:N0} of {total:N0} files";
+			if(total > 0 && _index.IsListing)
+				text += " (updating…)";
+
+			_status.Text = text;
+			string listing = _index.LastFullListingTime > TimeSpan.Zero
+				? $"last full listing took {_index.LastFullListingTime.TotalSeconds:N1} s"
+				: null;
+			string timing = string.Join("; ", new[] { listing, _lastFilterTiming }.Where(t => t != null));
+			_status.ToolTip = timing.Length > 0 ? char.ToUpperInvariant(timing[0]) + timing.Substring(1) : null;
 		}
 
 		private void Select(int index)
 		{
-			_list.SelectedIndex = index;
-			if(index >= 0)
-				_list.ScrollIntoView(_list.Items[index]);
+			_list.SelectedIndex = index; // clamped to the list
 		}
 
 		private void MoveSelection(int delta)
 		{
-			int count = _list.Items.Count;
-			if(count == 0)
-				return;
-
-			int index = _list.SelectedIndex < 0 ? 0 : _list.SelectedIndex + delta;
-			Select(Math.Max(0, Math.Min(count - 1, index)));
-		}
-
-		private int PageSize()
-		{
-			// Rows visible in the list; any realized row gives the height.
-			var container = _list.ItemContainerGenerator.ContainerFromIndex(Math.Max(0, _list.SelectedIndex)) as FrameworkElement;
-			double rowHeight = container != null && container.ActualHeight > 0 ? container.ActualHeight : 18;
-			return Math.Max(1, (int) (_list.ActualHeight / rowHeight) - 1);
+			Select(_list.SelectedIndex < 0 ? 0 : _list.SelectedIndex + delta);
 		}
 
 		private void Filter_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -202,18 +249,20 @@ namespace Gipper.ProjectWindow
 					MoveSelection(1);
 					break;
 				case Key.PageUp:
-					MoveSelection(-PageSize());
+					MoveSelection(-_list.PageSize);
 					break;
 				case Key.PageDown:
-					MoveSelection(PageSize());
+					MoveSelection(_list.PageSize);
 					break;
 				case Key.Home when ctrl:
-					Select(_list.Items.Count == 0 ? -1 : 0);
+					Select(0);
 					break;
 				case Key.End when ctrl:
-					Select(_list.Items.Count - 1);
+					Select(_list.Count - 1);
 					break;
 				case Key.Enter:
+					if(!IsShowing(_filter.Text))
+						ApplyFilterNow(keepSelection: false); // open what was typed, not what was shown a moment ago
 					OpenSelected(stayHere: ctrl);
 					break;
 				case Key.Escape:
@@ -231,7 +280,8 @@ namespace Gipper.ProjectWindow
 		private void OpenSelected(bool stayHere)
 		{
 			ThreadHelper.ThrowIfNotOnUIThread();
-			if(!(_list.SelectedItem is FileMatch match))
+			FileMatch match = _list.SelectedItem;
+			if(match == null)
 				return;
 
 			try
@@ -269,82 +319,6 @@ namespace Gipper.ProjectWindow
 			}
 		}
 
-		private static Style CreateItemStyle()
-		{
-			var border = new FrameworkElementFactory(typeof(Border), "Bd");
-			border.SetValue(Border.PaddingProperty, new Thickness(6, 1, 6, 1));
-			border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-			border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-
-			var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = border };
-			var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-			selected.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(TreeViewColors.SelectedItemActiveBrushKey), "Bd"));
-			selected.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(TreeViewColors.SelectedItemActiveTextBrushKey)));
-			template.Triggers.Add(selected);
-
-			var style = new Style(typeof(ListBoxItem));
-			style.Setters.Add(new Setter(UIElement.FocusableProperty, false));
-			style.Setters.Add(new Setter(Control.TemplateProperty, template));
-			return style;
-		}
-		#endregion
-
-		#region nested types
-		/// <summary>One row: the file name with matched characters in bold, then its directory, dimmed.</summary>
-		private sealed class MatchRow : TextBlock
-		{
-			public MatchRow()
-			{
-				TextTrimming = TextTrimming.CharacterEllipsis;
-				DataContextChanged += (sender, e) => Build(e.NewValue as FileMatch);
-			}
-
-			private void Build(FileMatch match)
-			{
-				Inlines.Clear();
-				if(match == null)
-					return;
-
-				AddHighlighted(Inlines, match.File.FileName, match.FileNameHighlights, dim: false);
-				if(match.File.Directory.Length > 0)
-				{
-					Inlines.Add(new Run("   "));
-					AddHighlighted(Inlines, match.File.Directory, match.DirectoryHighlights, dim: true);
-				}
-				ToolTip = match.File.FullPath;
-			}
-
-			private static void AddHighlighted(InlineCollection inlines, string text, IReadOnlyList<int> highlights, bool dim)
-			{
-				var marked = new HashSet<int>(highlights);
-				int start = 0;
-				while(start < text.Length)
-				{
-					bool bold = marked.Contains(start);
-					int end = start + 1;
-					while(end < text.Length && marked.Contains(end) == bold)
-						++end;
-
-					var run = new Run(text.Substring(start, end - start));
-					if(bold)
-						run.FontWeight = FontWeights.Bold;
-					if(dim)
-						run.Foreground = DimBrush;
-					inlines.Add(run);
-					start = end;
-				}
-			}
-
-			// A mid gray reads on both light and dark themes, and on the selection highlight.
-			private static readonly Brush DimBrush = CreateDimBrush();
-
-			private static Brush CreateDimBrush()
-			{
-				var brush = new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88));
-				brush.Freeze();
-				return brush;
-			}
-		}
 		#endregion
 	}
 }

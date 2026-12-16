@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Threading;
 
 namespace Gipper.ProjectWindow
 {
@@ -40,8 +41,10 @@ namespace Gipper.ProjectWindow
 			ThreadHelper.ThrowIfNotOnUIThread();
 			base.OnCreate();
 
-			_index = new SolutionFileIndex(ThreadHelper.JoinableTaskFactory);
-			_control = new ProjectWindowControl(_index);
+			// The package's factory tracks this work, so Visual Studio waits for it (or cancels it) on shutdown.
+			JoinableTaskFactory joinableTaskFactory = (Package as AsyncPackage)?.JoinableTaskFactory ?? ThreadHelper.JoinableTaskFactory;
+			_index = new SolutionFileIndex(joinableTaskFactory);
+			_control = new ProjectWindowControl(_index, joinableTaskFactory);
 			Content = _control;
 		}
 

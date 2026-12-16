@@ -84,10 +84,39 @@ Folders, references and other virtual nodes are skipped, as are paths that are
 not files on disk. Build output never appears because it is not part of any
 project.
 
-The list is rebuilt (debounced) when the solution opens or closes, when projects
-load or unload, and when files are added, removed or renamed through Visual
-Studio, and it is refreshed whenever the window is activated. Walking the
-hierarchy needs the UI thread, so it runs in slices that yield between batches.
+With a folder open instead (File > Open > Folder) there is no project
+hierarchy. Inside a git repository the list is `git ls-files --cached --others
+--exclude-standard`: tracked files plus untracked ones that are not ignored.
+Elsewhere it is a disk walk that skips build output and tool folders (`bin`,
+`obj`, `.git`, `.vs`, `node_modules` and the like). A file-system watcher relists
+when files are created, deleted or renamed.
+
+The list follows events: the solution or folder opening and closing, projects
+loading and unloading, and files added, removed or renamed through Visual
+Studio. Each project's files are kept separately, so an event about one project
+rewalks only that project.
+
+### Speed
+
+Solutions run to tens of thousands of files (the .NET MAUI repository has about
+11,000 in its solution and 13,000 in git), and Source Insight was instant. So:
+
+* Walking the hierarchy needs the UI thread. It runs at background priority in
+  10 ms slices, so keystrokes and painting always come first, and skips virtual
+  subtrees such as Dependencies. MAUI's full listing takes 1 to 3 seconds of
+  sliced work while the window stays responsive.
+* Checking paths against the disk and preparing each file for matching happens
+  on a background thread, once per path.
+* Filtering runs on a background thread, and only the latest keystroke's result
+  is shown. Typing more characters refines the shown matches instead of
+  matching every file again. Path terms match each distinct directory name once
+  per keystroke rather than once per file.
+* The list draws only the rows in view, from a fixed pool of rows rendered
+  directly as formatted text, so showing a result costs the same for 10 matches
+  or 10,000. A WPF `ListBox` cost about 100 ms per keystroke here.
+
+On MAUI a keystroke reaches the screen in roughly 40 to 60 ms. The status line's
+tooltip shows the last listing and filter times.
 
 ### Look
 
@@ -97,8 +126,8 @@ IDE in light and dark themes.
 
 ### Implementation
 
-* WPF user control (Visual Studio's own UI technology), with source in this repo,
-  replacing `TrieControl`. Matching and indexing are plain classes with no VS
+* WPF (Visual Studio's own UI technology), written in code, with source in this
+  repo, replacing `TrieControl`. Matching and indexing are plain classes with no VS
   dependencies, so they can get unit tests (Gipper's first).
 * A new tool window and command; the old Open Files window is removed once the
   new one is in daily use.
