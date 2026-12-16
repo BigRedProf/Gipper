@@ -155,6 +155,7 @@ namespace Gipper.UniversalSymbols
 		public string Detail => Symbol.Detail;
 		public string ToolTip => Symbol.Kind + " " + Symbol.Name + (Symbol.Description.Length > 0 ? "\n" + Symbol.Description : string.Empty);
 		public object Icon => Symbol.Icon;
+		public int Indent => 0;
 		#endregion
 
 		#region object methods

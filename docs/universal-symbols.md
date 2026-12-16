@@ -95,9 +95,8 @@ reason.
 
 ## Later
 
-* **The I window** (symbols in the current file). NavigateTo can search just the
-  current document. Source Insight's was docked left, always visible, and showed
-  the member the caret was in, as you typed and scrolled.
+* The I window is built: see [file-symbols.md](file-symbols.md). It uses Roslyn
+  directly rather than NavigateTo, for positions and the member under the caret.
 * Source Insight gave each window its own background colour (purple for symbols
   in the file, green for the Project Window). Not planned yet.
 

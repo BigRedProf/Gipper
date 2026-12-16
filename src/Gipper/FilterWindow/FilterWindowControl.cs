@@ -22,7 +22,7 @@ namespace Gipper.FilterWindow
 	/// instead. What is listed, and what opening an entry means, come from an <see cref="IFilterModel"/>.
 	/// </summary>
 	/// <remarks>
-	/// Docked (the Project Window), the filter clears when the window loses focus. As a popup (Universal Symbols),
+	/// Docked (the Project Window, File Symbols), the filter clears when the window loses focus. As a popup (Universal Symbols),
 	/// the window also hides itself then, and after opening an entry or Esc.
 	/// </remarks>
 	internal sealed class FilterWindowControl : DockPanel
@@ -113,6 +113,11 @@ namespace Gipper.FilterWindow
 
 			_model.SnapshotChanged += (sender, e) => ApplyFilter(keepSelection: true);
 			_model.IsListingChanged += (sender, e) => UpdateStatus();
+			_model.CurrentKeyChanged += (sender, e) =>
+			{
+				if(_filter.Text.Length == 0 && _shownQuery.Length == 0)
+					SelectKey(_model.CurrentKey);
+			};
 			ApplyFilterNow(keepSelection: false);
 		}
 		#endregion
@@ -130,9 +135,25 @@ namespace Gipper.FilterWindow
 		private void StartOver()
 		{
 			if(_filter.Text.Length > 0)
-				_filter.Clear(); // TextChanged reapplies the filter and selects the first entry
-			else
+				_filter.Clear(); // TextChanged reapplies the filter and selects the first (or current) entry
+			else if(!SelectKey(_model.CurrentKey))
 				Select(0);
+		}
+
+		/// <summary>Selects the shown entry with this key, if there is one.</summary>
+		private bool SelectKey(string key)
+		{
+			if(key == null)
+				return false;
+			for(int i = 0; i < _shownMatches.Count; ++i)
+			{
+				if(string.Equals(_model.GetKey(_shownMatches[i]), key, StringComparison.Ordinal))
+				{
+					Select(i);
+					return true;
+				}
+			}
+			return false;
 		}
 
 		private void OnLeft()
@@ -212,7 +233,10 @@ namespace Gipper.FilterWindow
 
 		private void Show(string query, object snapshot, IReadOnlyList<IListEntry> matches, bool keepSelection)
 		{
-			string selectedKey = keepSelection && _list.SelectedItem != null ? _model.GetKey(_list.SelectedItem) : null;
+			// Unfiltered, the entry that follows the editor wins; otherwise keep the selection or take the best match.
+			string selectedKey = query.Length == 0 && _model.CurrentKey != null ? _model.CurrentKey
+				: keepSelection && _list.SelectedItem != null ? _model.GetKey(_list.SelectedItem)
+				: null;
 
 			_shownQuery = query;
 			_shownSnapshot = snapshot;
@@ -254,6 +278,11 @@ namespace Gipper.FilterWindow
 		private void Select(int index)
 		{
 			_list.SelectedIndex = index; // clamped to the list
+
+			// The rows are drawn, not controls, so tell screen readers (and UI tests) what is selected.
+			IListEntry selected = _list.SelectedItem;
+			System.Windows.Automation.AutomationProperties.SetHelpText(_filter,
+				selected == null ? string.Empty : "Selected: " + selected.Name + (string.IsNullOrEmpty(selected.Detail) ? string.Empty : " " + selected.Detail));
 		}
 
 		private void MoveSelection(int delta)

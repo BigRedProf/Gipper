@@ -45,6 +45,8 @@ namespace Gipper
 	[ProvideToolWindow(typeof(Gipper.ProjectWindow.ProjectWindowPane), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.SolutionExplorer)]
 	// A popup: floats, and is not reopened when Visual Studio restarts.
 	[ProvideToolWindow(typeof(Gipper.UniversalSymbols.UniversalSymbolsPane), Style = VsDockStyle.Float, Transient = true, Width = 800, Height = 500)]
+	// Docked on the left (with the Toolbox), meant to stay open beside the editor.
+	[ProvideToolWindow(typeof(Gipper.FileSymbols.FileSymbolsPane), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.Toolbox)]
 	[Guid(GuidList.guidGipperPackagePkgString)]
 	public sealed class GipperPackage : Package43
 	{
@@ -117,6 +119,8 @@ namespace Gipper
 				pane => ((Gipper.ProjectWindow.ProjectWindowPane) pane).StartNewSearch());
 			AddToolWindow(PkgCmdIDList.cmdidGipperUniversalSymbols, typeof(Gipper.UniversalSymbols.UniversalSymbolsPane),
 				pane => ((Gipper.UniversalSymbols.UniversalSymbolsPane) pane).StartNewSearch());
+			AddToolWindow(PkgCmdIDList.cmdidGipperFileSymbols, typeof(Gipper.FileSymbols.FileSymbolsPane),
+				pane => ((Gipper.FileSymbols.FileSymbolsPane) pane).StartNewSearch());
 		}
 		#endregion
 

@@ -25,5 +25,6 @@ namespace Gipper
 		public const uint cmdidTileFloatingToolWindows = 0x111;
 		public const uint cmdidGipperProjectWindow = 0x112;
 		public const uint cmdidGipperUniversalSymbols = 0x113;
+		public const uint cmdidGipperFileSymbols = 0x114;
 	};
 }

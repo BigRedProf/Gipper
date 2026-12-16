@@ -19,6 +19,9 @@ old Source Insight editor.
 * **Universal Symbols** (View.GipperUniversalSymbols): every symbol in the
   solution, filtered as you type, Enter goes to its definition; see
   [docs/universal-symbols.md](docs/universal-symbols.md).
+* **File Symbols** (View.GipperFileSymbols): the types and members of the file
+  being edited, following the caret, filtered as you type; see
+  [docs/file-symbols.md](docs/file-symbols.md).
 * **Tool windows:** Open Files and File Navigator.
 
 ## Development

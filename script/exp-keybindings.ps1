@@ -7,7 +7,7 @@ Shortcuts come from -Bindings or, by default, GIPPER_EXP_KEYBINDINGS (keep it in
 the ignored .env.local). The format is Command=Scope::Keys, separated by ';',
 with '|' between several shortcuts for one command:
 
-	GIPPER_EXP_KEYBINDINGS=View.GipperProjectWindow=Global::Ctrl+O;View.GipperUniversalSymbols=Global::Ctrl+U|Text Editor::Ctrl+U
+	GIPPER_EXP_KEYBINDINGS=View.GipperProjectWindow=Global::Ctrl+O;View.GipperUniversalSymbols=Global::Ctrl+U|Text Editor::Ctrl+U;View.GipperFileSymbols=Global::Ctrl+I|Text Editor::Ctrl+I
 
 Visual Studio prefers a shortcut in the editor's own scope over a global one, so
 taking over a key the editor uses (Ctrl+U is Make Lowercase there) needs the
@@ -120,6 +120,21 @@ function Invoke-Dte([scriptblock] $Action)
 	}
 }
 
+# Right after startup Visual Studio can also reject a command lookup or binding change outright ("Value does not fall
+# within the expected range") while its command table settles; retry anything until the deadline.
+function Invoke-DteUntilReady([scriptblock] $Action)
+{
+	while ($true)
+	{
+		try { return Invoke-Dte $Action }
+		catch
+		{
+			if ((Get-Date) -gt $deadline) { throw }
+			Start-Sleep -Seconds 2
+		}
+	}
+}
+
 function Get-Bindings($Command)
 {
 	return @(Invoke-Dte { $Command.Bindings } | ForEach-Object { [string] $_ })
@@ -137,13 +152,10 @@ while (-not ($dte = [GipperRot]::FindDte($ProcessId)) -or -not (Invoke-Dte { $dt
 $allCommands = $null
 foreach ($item in $requested)
 {
-	# Right after startup the command table can still come and go; keep asking until the deadline.
-	$command = $null
-	while (-not $command)
+	while (-not ($command = Invoke-DteUntilReady { $dte.Commands.Item($item.Command) }))
 	{
-		try { $command = Invoke-Dte { $dte.Commands.Item($item.Command) } }
-		catch { if ((Get-Date) -gt $deadline) { throw } }
-		if (-not $command) { Start-Sleep -Seconds 2 }
+		if ((Get-Date) -gt $deadline) { throw "Command $($item.Command) not found." }
+		Start-Sleep -Seconds 2
 	}
 	$current = Get-Bindings $command
 	if ($current -contains $item.Binding)
@@ -161,15 +173,16 @@ foreach ($item in $requested)
 	}
 	foreach ($other in $allCommands)
 	{
-		$otherBindings = Get-Bindings $other
+		# A few internal commands refuse to report their bindings; they cannot hold ours either.
+		try { $otherBindings = Get-Bindings $other } catch { continue }
 		if ($otherBindings -contains $item.Binding -and $other.Name -ne $item.Command)
 		{
 			$kept = @($otherBindings | Where-Object { $_ -ne $item.Binding })
-			Invoke-Dte { $other.Bindings = [object[]] $kept } | Out-Null
+			Invoke-DteUntilReady { $other.Bindings = [object[]] $kept } | Out-Null
 			Write-Host "[keys] Removed $($item.Binding) from $($other.Name)."
 		}
 	}
 
-	Invoke-Dte { $command.Bindings = [object[]] (@($current) + $item.Binding) } | Out-Null
+	Invoke-DteUntilReady { $command.Bindings = [object[]] (@($current) + $item.Binding) } | Out-Null
 	Write-Host "[keys] Bound $($item.Binding) to $($item.Command)."
 }

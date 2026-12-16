@@ -56,5 +56,14 @@ namespace Gipper.FilterWindow
 
 		/// <summary>Told about every query change, on the UI thread (for a live search alongside the filter).</summary>
 		void OnQueryChanged(string query);
+
+		/// <summary>
+		/// The key of the entry to keep selected while the filter is empty (the member the caret is in), or null for
+		/// none.
+		/// </summary>
+		string CurrentKey { get; }
+
+		/// <summary>Raised on the UI thread when <see cref="CurrentKey"/> changes.</summary>
+		event EventHandler CurrentKeyChanged;
 	}
 }

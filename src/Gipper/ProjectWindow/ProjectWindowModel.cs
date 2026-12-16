@@ -78,6 +78,10 @@ namespace Gipper.ProjectWindow
 		public void OnQueryChanged(string query)
 		{
 		}
+
+		// No entry follows the editor here.
+		public string CurrentKey => null;
+		public event EventHandler CurrentKeyChanged { add { } remove { } }
 		#endregion
 	}
 }

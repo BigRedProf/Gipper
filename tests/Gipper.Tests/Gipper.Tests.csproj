@@ -26,11 +26,18 @@
 		<Compile Include="..\..\src\Gipper\UniversalSymbols\SymbolEntry.cs" Link="Linked\SymbolEntry.cs" />
 		<Compile Include="..\..\src\Gipper\UniversalSymbols\SymbolDescription.cs" Link="Linked\SymbolDescription.cs" />
 		<Compile Include="..\..\src\Gipper\UniversalSymbols\SymbolMatcher.cs" Link="Linked\SymbolMatcher.cs" />
+		<Compile Include="..\..\src\Gipper\FileSymbols\FileSymbol.cs" Link="Linked\FileSymbol.cs" />
+		<Compile Include="..\..\src\Gipper\FileSymbols\FileOutline.cs" Link="Linked\FileOutline.cs" />
+		<Compile Include="..\..\src\Gipper\FileSymbols\FileSymbolMatcher.cs" Link="Linked\FileSymbolMatcher.cs" />
+		<Compile Include="..\..\src\Gipper\FileSymbols\FileOutlineBuilder.cs" Link="Linked\FileOutlineBuilder.cs" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
 		<PackageReference Include="xunit" Version="2.9.3" />
+		<!-- For FileOutlineBuilder: the same Roslyn version Gipper compiles against. -->
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+		<PackageReference Include="Microsoft.CodeAnalysis.VisualBasic" Version="4.14.0" />
 		<PackageReference Include="xunit.runner.visualstudio" Version="3.0.1" PrivateAssets="all" />
 	</ItemGroup>
 

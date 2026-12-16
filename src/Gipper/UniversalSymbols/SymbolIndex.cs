@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
 
+using Gipper.FilterWindow;
+
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.Imaging.Interop;
@@ -408,41 +410,9 @@ namespace Gipper.UniversalSymbols
 
 		private void LoadIcon(ImageMoniker moniker)
 		{
-			ThreadHelper.ThrowIfNotOnUIThread();
-			ImageSource icon = null;
-			try
-			{
-				var imageService = Package.GetGlobalService(typeof(SVsImageService)) as IVsImageService2;
-				var attributes = new ImageAttributes
-				{
-					StructSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(ImageAttributes)),
-					ImageType = (uint) _UIImageType.IT_Bitmap,
-					Format = (uint) _UIDataFormat.DF_WPF,
-					LogicalWidth = 16,
-					LogicalHeight = 16,
-					// Lets the service adapt the image to the theme's background.
-					Background = (uint) ColorToBgr(VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowBackgroundColorKey)),
-					Flags = unchecked((uint) _ImageAttributesFlags.IAF_RequiredFlags | (uint) _ImageAttributesFlags.IAF_Background),
-				};
-				IVsUIObject image = imageService?.GetImage(moniker, attributes);
-				if(image != null && ErrorHandler.Succeeded(image.get_Data(out object data)))
-				{
-					icon = data as ImageSource;
-					icon?.Freeze();
-				}
-			}
-			catch(Exception ex)
-			{
-				Debug.WriteLine($"Gipper Universal Symbols: no icon: {ex.Message}");
-			}
-
+			ImageSource icon = VsIcons.Load(moniker);
 			lock(_icons)
 				_icons[moniker] = icon;
-		}
-
-		private static int ColorToBgr(System.Drawing.Color color)
-		{
-			return color.R | (color.G << 8) | (color.B << 16);
 		}
 		#endregion
 

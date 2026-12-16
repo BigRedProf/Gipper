@@ -203,6 +203,7 @@ namespace Gipper.ProjectWindow
 		IReadOnlyList<int> IListEntry.DetailHighlights => DirectoryHighlights;
 		string IListEntry.ToolTip => File.FullPath;
 		object IListEntry.Icon => null;
+		int IListEntry.Indent => 0;
 		#endregion
 
 		#region object methods

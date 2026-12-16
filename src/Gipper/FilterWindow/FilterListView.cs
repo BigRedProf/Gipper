@@ -226,6 +226,7 @@ namespace Gipper.FilterWindow
 			private const double VerticalPadding = 1;
 			private const double IconSize = 16;
 			private const double IconGap = 4;
+			private const double IndentWidth = 14;
 			private const string Separator = "   ";
 
 			// A mid gray reads on both light and dark themes, and on the selection highlight.
@@ -279,7 +280,7 @@ namespace Gipper.FilterWindow
 					drawingContext.DrawRectangle(background, null, new Rect(RenderSize));
 				}
 
-				double x = HorizontalPadding;
+				double x = HorizontalPadding + _match.Indent * IndentWidth;
 				if(_match.Icon is ImageSource icon)
 				{
 					drawingContext.DrawImage(icon, new Rect(x, (RenderSize.Height - IconSize) / 2, IconSize, IconSize));

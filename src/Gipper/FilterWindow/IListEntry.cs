@@ -23,5 +23,8 @@ namespace Gipper.FilterWindow
 
 		/// <summary>An image drawn before the name (a WPF <c>ImageSource</c>), or null.</summary>
 		object Icon { get; }
+
+		/// <summary>Nesting level, drawn as indentation (a member inside its type); 0 for none.</summary>
+		int Indent { get; }
 	}
 }
