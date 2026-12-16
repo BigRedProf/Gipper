@@ -14,3 +14,6 @@
 
 #ignore Nuget stuff
 [Pp]ackages/
+
+# BigRedProf: per-developer environment overrides (Task loads this before .env)
+.env.local
