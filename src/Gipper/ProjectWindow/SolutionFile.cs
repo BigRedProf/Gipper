@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
+using Gipper.FilterWindow;
+
 namespace Gipper.ProjectWindow
 {
 	/// <summary>

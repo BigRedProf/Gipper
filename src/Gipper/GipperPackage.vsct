@@ -201,6 +201,14 @@
 			</Strings>
 		</Button>
 
+		<Button guid="guidGipperPackageCmdSet" id="cmdidGipperUniversalSymbols" priority="0x0100" type="Button">
+			<Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1"/>
+			<Icon guid="guidImages" id="bmpPic2" />
+			<Strings>
+				<ButtonText>Gipper Universal Symbols</ButtonText>
+			</Strings>
+		</Button>
+
 	</Buttons>
    
     <!--The bitmaps section is used to define the bitmaps that are used for the commands.-->
@@ -246,6 +254,7 @@
 		<IDSymbol name="cmdidShowClassifications" value="0x110" />
 		<IDSymbol name="cmdidTileFloatingToolWindows" value="0x111" />
 		<IDSymbol name="cmdidGipperProjectWindow" value="0x112" />
+		<IDSymbol name="cmdidGipperUniversalSymbols" value="0x113" />
 	</GuidSymbol>
     
     

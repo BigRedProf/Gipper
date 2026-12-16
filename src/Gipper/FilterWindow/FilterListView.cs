@@ -9,37 +9,37 @@ using System.Windows.Media;
 
 using Microsoft.VisualStudio.PlatformUI;
 
-namespace Gipper.ProjectWindow
+namespace Gipper.FilterWindow
 {
 	/// <summary>
-	/// A list of file matches that draws only the rows in view, from a fixed pool of row elements. Showing a new
+	/// A list of matches (files, symbols) that draws only the rows in view, from a fixed pool of row elements. Showing a new
 	/// result (every keystroke) rewrites the text of those few rows and nothing else, whatever the number of
 	/// matches; a <see cref="ListBox"/> instead rebuilt every visible row container, which cost about 100 ms.
-	/// Never takes the keyboard: the Project Window's filter box drives it.
+	/// Never takes the keyboard: the filter window's filter box drives it.
 	/// </summary>
-	internal sealed class FileListView : Grid
+	internal sealed class FilterListView : Grid
 	{
 		#region fields
 		private readonly Canvas _rowHost;
 		private readonly ScrollBar _scrollBar;
 		private readonly List<Row> _rows = new List<Row>();
-		private IReadOnlyList<FileMatch> _items = new FileMatch[0];
+		private IReadOnlyList<IListEntry> _items = new IListEntry[0];
 		private int _selectedIndex = -1;
 		private int _topIndex;
 		private double _rowHeight;
 		#endregion
 
 		#region constructors
-		static FileListView()
+		static FilterListView()
 		{
 			// A new font means a new row height.
-			TextElement.FontSizeProperty.OverrideMetadata(typeof(FileListView),
+			TextElement.FontSizeProperty.OverrideMetadata(typeof(FilterListView),
 				new FrameworkPropertyMetadata(SystemFonts.MessageFontSize, FrameworkPropertyMetadataOptions.Inherits, OnFontChanged));
-			TextElement.FontFamilyProperty.OverrideMetadata(typeof(FileListView),
+			TextElement.FontFamilyProperty.OverrideMetadata(typeof(FilterListView),
 				new FrameworkPropertyMetadata(SystemFonts.MessageFontFamily, FrameworkPropertyMetadataOptions.Inherits, OnFontChanged));
 		}
 
-		public FileListView()
+		public FilterListView()
 		{
 			ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 			ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -67,12 +67,12 @@ namespace Gipper.ProjectWindow
 		#endregion
 
 		#region properties
-		public IReadOnlyList<FileMatch> Items
+		public IReadOnlyList<IListEntry> Items
 		{
 			get => _items;
 			set
 			{
-				_items = value ?? new FileMatch[0];
+				_items = value ?? new IListEntry[0];
 				_selectedIndex = Math.Min(_selectedIndex, _items.Count - 1);
 				_topIndex = 0;
 				UpdateScrollBar();
@@ -93,7 +93,7 @@ namespace Gipper.ProjectWindow
 			}
 		}
 
-		public FileMatch SelectedItem => _selectedIndex >= 0 && _selectedIndex < _items.Count ? _items[_selectedIndex] : null;
+		public IListEntry SelectedItem => _selectedIndex >= 0 && _selectedIndex < _items.Count ? _items[_selectedIndex] : null;
 
 		/// <summary>Rows that fit entirely in view: the distance PgUp and PgDn move.</summary>
 		public int PageSize => _rowHeight > 0 ? Math.Max(1, (int) (_rowHost.ActualHeight / _rowHeight)) : 1;
@@ -102,7 +102,7 @@ namespace Gipper.ProjectWindow
 		#region private methods
 		private static void OnFontChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
 		{
-			var view = (FileListView) d;
+			var view = (FilterListView) d;
 			if(view.IsLoaded)
 				view.Relayout();
 		}
@@ -172,7 +172,7 @@ namespace Gipper.ProjectWindow
 			for(int i = 0; i < _rows.Count; ++i)
 			{
 				int index = _topIndex + i;
-				FileMatch match = index < _items.Count ? _items[index] : null;
+				IListEntry match = index < _items.Count ? _items[index] : null;
 				_rows[i].Show(match, selected: match != null && index == _selectedIndex);
 			}
 		}
@@ -217,19 +217,21 @@ namespace Gipper.ProjectWindow
 		#region nested types
 		/// <summary>
 		/// One row, reused for whichever match scrolls into it, drawn directly with <see cref="FormattedText"/>
-		/// (cheaper than a TextBlock of runs): the file name with matched characters in bold, then its directory,
-		/// dimmed. Font and text color are inherited from the window.
+		/// (cheaper than a TextBlock of runs): an optional icon, the name with matched characters in bold, then the
+		/// detail, dimmed. Font and text color are inherited from the window.
 		/// </summary>
 		private sealed class Row : FrameworkElement
 		{
 			private const double HorizontalPadding = 6;
 			private const double VerticalPadding = 1;
+			private const double IconSize = 16;
+			private const double IconGap = 4;
 			private const string Separator = "   ";
 
 			// A mid gray reads on both light and dark themes, and on the selection highlight.
 			private static readonly Brush DimBrush = CreateDimBrush();
 
-			private FileMatch _match;
+			private IListEntry _match;
 			private bool _selected;
 
 			static Row()
@@ -239,16 +241,14 @@ namespace Gipper.ProjectWindow
 					new FrameworkPropertyMetadata(SystemColors.ControlTextBrush, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsRender));
 			}
 
-			public FileMatch Shown => _match;
-
-			public void Show(FileMatch match, bool selected)
+			public void Show(IListEntry match, bool selected)
 			{
 				if(ReferenceEquals(match, _match) && selected == _selected)
 					return;
 
 				_match = match;
 				_selected = selected;
-				ToolTip = match?.File.FullPath;
+				ToolTip = match?.ToolTip;
 				InvalidateVisual();
 			}
 
@@ -259,10 +259,11 @@ namespace Gipper.ProjectWindow
 				InvalidateVisual();
 			}
 
-			/// <summary>The height a row needs in the current font.</summary>
+			/// <summary>The height a row needs in the current font, and for an icon.</summary>
 			public double MeasureHeight()
 			{
-				return CreateText("Wg", TextElement.GetForeground(this)).Height + 2 * VerticalPadding;
+				double textHeight = CreateText("Wg", TextElement.GetForeground(this)).Height;
+				return Math.Max(textHeight, IconSize) + 2 * VerticalPadding;
 			}
 
 			protected override void OnRender(DrawingContext drawingContext)
@@ -278,24 +279,32 @@ namespace Gipper.ProjectWindow
 					drawingContext.DrawRectangle(background, null, new Rect(RenderSize));
 				}
 
-				SolutionFile file = _match.File;
-				string text = file.Directory.Length > 0 ? file.FileName + Separator + file.Directory : file.FileName;
+				double x = HorizontalPadding;
+				if(_match.Icon is ImageSource icon)
+				{
+					drawingContext.DrawImage(icon, new Rect(x, (RenderSize.Height - IconSize) / 2, IconSize, IconSize));
+					x += IconSize + IconGap;
+				}
+
+				string name = _match.Name ?? string.Empty;
+				string detail = _match.Detail ?? string.Empty;
+				string text = detail.Length > 0 ? name + Separator + detail : name;
 				FormattedText formatted = CreateText(text, foreground);
-				formatted.MaxTextWidth = Math.Max(1, RenderSize.Width - 2 * HorizontalPadding);
+				formatted.MaxTextWidth = Math.Max(1, RenderSize.Width - x - HorizontalPadding);
 				formatted.MaxLineCount = 1;
 				formatted.Trimming = TextTrimming.CharacterEllipsis;
 
-				foreach(int position in _match.FileNameHighlights)
+				foreach(int position in _match.NameHighlights)
 					formatted.SetFontWeight(FontWeights.Bold, position, 1);
-				if(file.Directory.Length > 0)
+				if(detail.Length > 0)
 				{
-					int directoryStart = file.FileName.Length + Separator.Length;
-					formatted.SetForegroundBrush(DimBrush, directoryStart, file.Directory.Length);
-					foreach(int position in _match.DirectoryHighlights)
-						formatted.SetFontWeight(FontWeights.Bold, directoryStart + position, 1);
+					int detailStart = name.Length + Separator.Length;
+					formatted.SetForegroundBrush(DimBrush, detailStart, detail.Length);
+					foreach(int position in _match.DetailHighlights)
+						formatted.SetFontWeight(FontWeights.Bold, detailStart + position, 1);
 				}
 
-				drawingContext.DrawText(formatted, new Point(HorizontalPadding, VerticalPadding));
+				drawingContext.DrawText(formatted, new Point(x, (RenderSize.Height - formatted.Height) / 2));
 			}
 
 			private FormattedText CreateText(string text, Brush foreground)

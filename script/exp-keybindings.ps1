@@ -4,9 +4,14 @@ instance, through its automation object (DTE). Never touches your everyday
 Visual Studio: the instance is found by process id.
 
 Shortcuts come from -Bindings or, by default, GIPPER_EXP_KEYBINDINGS (keep it in
-the ignored .env.local). The format is Command=Scope::Keys, separated by ';':
+the ignored .env.local). The format is Command=Scope::Keys, separated by ';',
+with '|' between several shortcuts for one command:
 
-	GIPPER_EXP_KEYBINDINGS=View.GipperProjectWindow=Global::Ctrl+O
+	GIPPER_EXP_KEYBINDINGS=View.GipperProjectWindow=Global::Ctrl+O;View.GipperUniversalSymbols=Global::Ctrl+U|Text Editor::Ctrl+U
+
+Visual Studio prefers a shortcut in the editor's own scope over a global one, so
+taking over a key the editor uses (Ctrl+U is Make Lowercase there) needs the
+Text Editor binding as well.
 
 A shortcut a command already has is left alone, so this is cheap to rerun;
 `task launch` runs it after starting the instance. When a shortcut is newly
@@ -40,12 +45,15 @@ if ([string]::IsNullOrWhiteSpace($Bindings))
 
 $requested = foreach ($entry in $Bindings -split ';' | Where-Object { $_.Trim() })
 {
-	$command, $binding = $entry.Trim() -split '=', 2
-	if (-not $binding -or $binding -notmatch '::')
+	$command, $bindingList = $entry.Trim() -split '=', 2
+	foreach ($binding in "$bindingList" -split '\|')
 	{
-		throw "Bad keybinding '$entry'. Expected Command=Scope::Keys, e.g. View.GipperProjectWindow=Global::Ctrl+O."
+		if (-not $binding -or $binding -notmatch '::')
+		{
+			throw "Bad keybinding '$entry'. Expected Command=Scope::Keys[|Scope::Keys], e.g. View.GipperProjectWindow=Global::Ctrl+O."
+		}
+		[pscustomobject] @{ Command = $command.Trim(); Binding = $binding.Trim() }
 	}
-	[pscustomobject] @{ Command = $command.Trim(); Binding = $binding.Trim() }
 }
 
 if (-not $ProcessId)
@@ -119,16 +127,24 @@ function Get-Bindings($Command)
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 $dte = $null
-while (-not ($dte = [GipperRot]::FindDte($ProcessId)))
+# A starting instance registers its automation object before its command table is ready; wait for both.
+while (-not ($dte = [GipperRot]::FindDte($ProcessId)) -or -not (Invoke-Dte { $dte.Commands }))
 {
-	if ((Get-Date) -gt $deadline) { throw "The experimental instance (pid $ProcessId) did not register its automation object in time." }
+	if ((Get-Date) -gt $deadline) { throw "The experimental instance (pid $ProcessId) did not get its automation object ready in time." }
 	Start-Sleep -Seconds 2
 }
 
 $allCommands = $null
 foreach ($item in $requested)
 {
-	$command = Invoke-Dte { $dte.Commands.Item($item.Command) }
+	# Right after startup the command table can still come and go; keep asking until the deadline.
+	$command = $null
+	while (-not $command)
+	{
+		try { $command = Invoke-Dte { $dte.Commands.Item($item.Command) } }
+		catch { if ((Get-Date) -gt $deadline) { throw } }
+		if (-not $command) { Start-Sleep -Seconds 2 }
+	}
 	$current = Get-Bindings $command
 	if ($current -contains $item.Binding)
 	{

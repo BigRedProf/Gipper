@@ -14,6 +14,11 @@ old Source Insight editor.
   Tool Windows; Version Control; Add File; Shell to / Explore the current file's
   or solution's directory; Run Solution; Tile Floating Tool Windows; Show
   Classifications.
+* **Project Window** (View.GipperProjectWindow): every file in the solution or
+  open folder, filtered as you type; see [docs/project-window.md](docs/project-window.md).
+* **Universal Symbols** (View.GipperUniversalSymbols): every symbol in the
+  solution, filtered as you type, Enter goes to its definition; see
+  [docs/universal-symbols.md](docs/universal-symbols.md).
 * **Tool windows:** Open Files and File Navigator.
 
 ## Development

@@ -18,9 +18,14 @@
 
 	<ItemGroup>
 		<Compile Include="..\..\src\Gipper\ProjectWindow\SolutionFile.cs" Link="Linked\SolutionFile.cs" />
-		<Compile Include="..\..\src\Gipper\ProjectWindow\WordSplitter.cs" Link="Linked\WordSplitter.cs" />
+		<Compile Include="..\..\src\Gipper\FilterWindow\WordSplitter.cs" Link="Linked\WordSplitter.cs" />
+		<Compile Include="..\..\src\Gipper\FilterWindow\HumpMatcher.cs" Link="Linked\HumpMatcher.cs" />
+		<Compile Include="..\..\src\Gipper\FilterWindow\IListEntry.cs" Link="Linked\IListEntry.cs" />
 		<Compile Include="..\..\src\Gipper\ProjectWindow\FileMatcher.cs" Link="Linked\FileMatcher.cs" />
 		<Compile Include="..\..\src\Gipper\ProjectWindow\FolderFileLister.cs" Link="Linked\FolderFileLister.cs" />
+		<Compile Include="..\..\src\Gipper\UniversalSymbols\SymbolEntry.cs" Link="Linked\SymbolEntry.cs" />
+		<Compile Include="..\..\src\Gipper\UniversalSymbols\SymbolDescription.cs" Link="Linked\SymbolDescription.cs" />
+		<Compile Include="..\..\src\Gipper\UniversalSymbols\SymbolMatcher.cs" Link="Linked\SymbolMatcher.cs" />
 	</ItemGroup>
 
 	<ItemGroup>

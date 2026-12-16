@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace Gipper.ProjectWindow
+namespace Gipper.FilterWindow
 {
 	/// <summary>
 	/// Splits a name into the "words" a query term can start at: <c>GipperTaggerBase.cs</c> has words

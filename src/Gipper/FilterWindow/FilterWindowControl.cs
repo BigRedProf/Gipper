@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media;
 
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.PlatformUI;
@@ -15,37 +14,49 @@ using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.VisualStudio.Threading;
 
-namespace Gipper.ProjectWindow
+namespace Gipper.FilterWindow
 {
 	/// <summary>
-	/// The Project Window's content: a filter box over a list of matching files. The filter box always keeps the
-	/// keyboard; keys that navigate (arrows, PgUp/PgDn, Ctrl+Home/End) move the list's selection instead.
+	/// A keyboard-first filter window's content: a filter box over a list of matches, after Source Insight. The filter
+	/// box always keeps the keyboard; keys that navigate (arrows, PgUp/PgDn, Ctrl+Home/End) move the list's selection
+	/// instead. What is listed, and what opening an entry means, come from an <see cref="IFilterModel"/>.
 	/// </summary>
-	internal sealed class ProjectWindowControl : DockPanel
+	/// <remarks>
+	/// Docked (the Project Window), the filter clears when the window loses focus. As a popup (Universal Symbols),
+	/// the window also hides itself then, and after opening an entry or Esc.
+	/// </remarks>
+	internal sealed class FilterWindowControl : DockPanel
 	{
 		#region fields
-		private readonly SolutionFileIndex _index;
+		private readonly IFilterModel _model;
 		private readonly JoinableTaskFactory _joinableTaskFactory;
+		private readonly Func<IVsWindowFrame> _getFrame;
+		private readonly bool _isPopup;
 		private readonly TextBox _filter;
-		private readonly FileListView _list;
+		private readonly FilterListView _list;
 		private readonly TextBlock _status;
 
-		// What the list shows: the files and query it was computed from, and the result.
-		private IReadOnlyList<SolutionFile> _shownFiles;
+		// What the list shows: the snapshot and query it was computed from, and the result.
+		private object _shownSnapshot;
 		private string _shownQuery = string.Empty;
-		private IReadOnlyList<FileMatch> _shownMatches = new FileMatch[0];
-
+		private IReadOnlyList<IListEntry> _shownMatches = new IListEntry[0];
 		private string _lastFilterTiming;
+		private string _message;
+
+		// Opening an entry and staying here moves focus to the editor and back; that is not leaving.
+		private DateTime _ignoreLeavingUntil;
 
 		// Incremented per filter request, so only the latest background result is shown.
 		private int _filterVersion;
 		#endregion
 
 		#region constructors
-		public ProjectWindowControl(SolutionFileIndex index, JoinableTaskFactory joinableTaskFactory)
+		public FilterWindowControl(IFilterModel model, JoinableTaskFactory joinableTaskFactory, Func<IVsWindowFrame> getFrame, bool isPopup)
 		{
-			_index = index;
+			_model = model;
 			_joinableTaskFactory = joinableTaskFactory;
+			_getFrame = getFrame;
+			_isPopup = isPopup;
 
 			SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
 			SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
@@ -64,7 +75,12 @@ namespace Gipper.ProjectWindow
 			_filter.SetResourceReference(Control.BorderBrushProperty, CommonControlsColors.TextBoxBorderFocusedBrushKey);
 			_filter.SetResourceReference(TextBoxBase.CaretBrushProperty, CommonControlsColors.TextBoxTextBrushKey);
 			_filter.SetResourceReference(TextBoxBase.SelectionBrushProperty, EnvironmentColors.SystemHighlightBrushKey);
-			_filter.TextChanged += (sender, e) => ApplyFilter(keepSelection: false);
+			_filter.TextChanged += (sender, e) =>
+			{
+				_message = null;
+				ApplyFilter(keepSelection: false);
+				_model.OnQueryChanged(_filter.Text);
+			};
 			_filter.PreviewKeyDown += Filter_PreviewKeyDown;
 			SetDock(_filter, Dock.Top);
 			Children.Add(_filter);
@@ -77,7 +93,7 @@ namespace Gipper.ProjectWindow
 			SetDock(_status, Dock.Bottom);
 			Children.Add(_status);
 
-			_list = new FileListView();
+			_list = new FilterListView();
 			_list.PreviewMouseLeftButtonUp += (sender, e) => FocusFilter();
 			_list.ItemActivated += (sender, e) => OpenSelected(stayHere: false);
 			Children.Add(_list);
@@ -86,7 +102,7 @@ namespace Gipper.ProjectWindow
 			IsKeyboardFocusWithinChanged += (sender, e) =>
 			{
 				if(!(bool) e.NewValue)
-					StartOver(); // each visit starts a new search, as in Source Insight
+					OnLeft();
 			};
 			GotKeyboardFocus += (sender, e) =>
 			{
@@ -95,13 +111,14 @@ namespace Gipper.ProjectWindow
 			};
 			Focusable = true;
 
-			_index.FilesChanged += (sender, e) => ApplyFilter(keepSelection: true);
-			_index.IsListingChanged += (sender, e) => UpdateStatus();
+			_model.SnapshotChanged += (sender, e) => ApplyFilter(keepSelection: true);
+			_model.IsListingChanged += (sender, e) => UpdateStatus();
 			ApplyFilterNow(keepSelection: false);
 		}
 		#endregion
 
 		#region methods
+		/// <summary>Clears the filter and puts the keyboard in it, ready for a new search.</summary>
 		public void StartNewSearch()
 		{
 			StartOver();
@@ -113,9 +130,25 @@ namespace Gipper.ProjectWindow
 		private void StartOver()
 		{
 			if(_filter.Text.Length > 0)
-				_filter.Clear(); // TextChanged reapplies the filter and selects the first file
+				_filter.Clear(); // TextChanged reapplies the filter and selects the first entry
 			else
 				Select(0);
+		}
+
+		private void OnLeft()
+		{
+			if(DateTime.UtcNow < _ignoreLeavingUntil)
+				return;
+
+			StartOver(); // each visit starts a new search, as in Source Insight
+			if(_isPopup)
+				Hide();
+		}
+
+		private void Hide()
+		{
+			ThreadHelper.ThrowIfNotOnUIThread();
+			_getFrame()?.Hide();
 		}
 
 		private void FocusFilter()
@@ -133,20 +166,20 @@ namespace Gipper.ProjectWindow
 			ThreadHelper.ThrowIfNotOnUIThread();
 
 			string query = _filter.Text;
-			IReadOnlyList<SolutionFile> files = _index.Files;
-			IEnumerable<SolutionFile> candidates = GetCandidates(query, files);
+			object snapshot = _model.Snapshot;
+			IReadOnlyList<IListEntry> refineFrom = GetRefineFrom(query, snapshot);
 			int version = ++_filterVersion;
 
 			_ = _joinableTaskFactory.RunAsync(async () =>
 			{
 				var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 				await TaskScheduler.Default;
-				IReadOnlyList<FileMatch> matches = FileMatcher.Match(query, candidates);
+				IReadOnlyList<IListEntry> matches = _model.Match(query, snapshot, refineFrom);
 				TimeSpan matchTime = stopwatch.Elapsed;
 				await _joinableTaskFactory.SwitchToMainThreadAsync();
 				if(version == _filterVersion)
 				{
-					Show(query, files, matches, keepSelection);
+					Show(query, snapshot, matches, keepSelection);
 
 					// Idle priority runs after layout and rendering: the time until the result is on screen.
 					await _joinableTaskFactory.WithPriority(VsTaskRunContext.UIThreadIdlePriority).SwitchToMainThreadAsync(alwaysYield: true);
@@ -162,43 +195,36 @@ namespace Gipper.ProjectWindow
 			ThreadHelper.ThrowIfNotOnUIThread();
 
 			string query = _filter.Text;
-			IReadOnlyList<SolutionFile> files = _index.Files;
+			object snapshot = _model.Snapshot;
 			++_filterVersion; // supersedes any background result still on its way
-			Show(query, files, FileMatcher.Match(query, GetCandidates(query, files)), keepSelection);
+			Show(query, snapshot, _model.Match(query, snapshot, GetRefineFrom(query, snapshot)), keepSelection);
 		}
 
-		private bool IsShowing(string query) => query == _shownQuery && ReferenceEquals(_index.Files, _shownFiles);
+		private bool IsShowing(string query) => query == _shownQuery && ReferenceEquals(_model.Snapshot, _shownSnapshot);
 
-		/// <summary>
-		/// The files worth matching against <paramref name="query"/>. When it only adds to the query on show (and
-		/// adds no path separator, which widens a term to directories), every match is among the shown matches.
-		/// </summary>
-		private IEnumerable<SolutionFile> GetCandidates(string query, IReadOnlyList<SolutionFile> files)
+		/// <summary>The shown matches, when every match of <paramref name="query"/> is among them; otherwise null.</summary>
+		private IReadOnlyList<IListEntry> GetRefineFrom(string query, object snapshot)
 		{
-			if(ReferenceEquals(files, _shownFiles) && _shownQuery.Length > 0
-				&& query.StartsWith(_shownQuery, StringComparison.Ordinal)
-				&& query.IndexOfAny(new[] { '/', '\\' }, _shownQuery.Length) < 0)
-			{
-				return _shownMatches.Select(match => match.File).ToArray();
-			}
-			return files;
+			return ReferenceEquals(snapshot, _shownSnapshot) && _shownQuery.Length > 0 && _model.CanRefine(_shownQuery, query)
+				? _shownMatches
+				: null;
 		}
 
-		private void Show(string query, IReadOnlyList<SolutionFile> files, IReadOnlyList<FileMatch> matches, bool keepSelection)
+		private void Show(string query, object snapshot, IReadOnlyList<IListEntry> matches, bool keepSelection)
 		{
-			string selectedPath = keepSelection ? (_list.SelectedItem as FileMatch)?.File.FullPath : null;
+			string selectedKey = keepSelection && _list.SelectedItem != null ? _model.GetKey(_list.SelectedItem) : null;
 
 			_shownQuery = query;
-			_shownFiles = files;
+			_shownSnapshot = snapshot;
 			_shownMatches = matches;
 			_list.Items = matches;
 
 			int selectedIndex = 0;
-			if(selectedPath != null)
+			if(selectedKey != null)
 			{
 				for(int i = 0; i < matches.Count; ++i)
 				{
-					if(string.Equals(matches[i].File.FullPath, selectedPath, StringComparison.OrdinalIgnoreCase))
+					if(string.Equals(_model.GetKey(matches[i]), selectedKey, StringComparison.Ordinal))
 					{
 						selectedIndex = i;
 						break;
@@ -211,19 +237,17 @@ namespace Gipper.ProjectWindow
 
 		private void UpdateStatus()
 		{
-			int total = _shownFiles?.Count ?? 0;
+			string noun = _model.ItemNoun;
+			int total = _model.Count;
 			int shown = _shownMatches.Count;
 			string text = total == 0
-				? (_index.IsListing ? "Listing files…" : "No files")
-				: shown == total ? $"{total:N0} files" : $"{shown:N0} of {total:N0} files";
-			if(total > 0 && _index.IsListing)
+				? (_model.IsListing ? $"Listing {noun}…" : $"No {noun}")
+				: shown == total && _shownQuery.Length == 0 ? $"{total:N0} {noun}" : $"{shown:N0} of {total:N0} {noun}";
+			if(total > 0 && _model.IsListing)
 				text += " (updating…)";
 
-			_status.Text = text;
-			string listing = _index.LastFullListingTime > TimeSpan.Zero
-				? $"last full listing took {_index.LastFullListingTime.TotalSeconds:N1} s"
-				: null;
-			string timing = string.Join("; ", new[] { listing, _lastFilterTiming }.Where(t => t != null));
+			_status.Text = _message ?? text;
+			string timing = string.Join("; ", new[] { _model.StatusDetail, _lastFilterTiming }.Where(t => t != null));
 			_status.ToolTip = timing.Length > 0 ? char.ToUpperInvariant(timing[0]) + timing.Substring(1) : null;
 		}
 
@@ -266,7 +290,12 @@ namespace Gipper.ProjectWindow
 					OpenSelected(stayHere: ctrl);
 					break;
 				case Key.Escape:
-					if(_filter.Text.Length > 0)
+					if(_isPopup)
+					{
+						Hide();
+						ReturnToEditor();
+					}
+					else if(_filter.Text.Length > 0)
 						_filter.Clear();
 					else
 						ReturnToEditor();
@@ -280,34 +309,37 @@ namespace Gipper.ProjectWindow
 		private void OpenSelected(bool stayHere)
 		{
 			ThreadHelper.ThrowIfNotOnUIThread();
-			FileMatch match = _list.SelectedItem;
-			if(match == null)
+			IListEntry entry = _list.SelectedItem;
+			if(entry == null)
 				return;
 
-			try
+			if(stayHere)
+				_ignoreLeavingUntil = DateTime.UtcNow.AddSeconds(1);
+			string error = _model.Open(entry, stayHere);
+			if(error != null)
 			{
-				VsShellUtilities.OpenDocument(ServiceProvider.GlobalProvider, match.File.FullPath, Guid.Empty,
-					out _, out _, out IVsWindowFrame documentFrame);
-				if(documentFrame == null)
-					return;
-
-				if(stayHere)
-				{
-					documentFrame.ShowNoActivate();
-					FocusFilter();
-				}
-				else
-				{
-					ErrorHandler.ThrowOnFailure(documentFrame.Show());
-				}
+				_message = error;
+				UpdateStatus();
+				return;
 			}
-			catch(Exception ex)
+
+			if(stayHere)
 			{
-				_status.Text = $"Could not open {match.File.FileName}: {ex.Message}";
+				// Opening may have activated the editor; once it has settled, bring this window back.
+				_ = _joinableTaskFactory.RunAsync(async () =>
+				{
+					await _joinableTaskFactory.WithPriority(VsTaskRunContext.UIThreadBackgroundPriority).SwitchToMainThreadAsync(alwaysYield: true);
+					_getFrame()?.Show();
+					FocusFilter();
+				});
+			}
+			else if(_isPopup)
+			{
+				Hide();
 			}
 		}
 
-		private void ReturnToEditor()
+		private static void ReturnToEditor()
 		{
 			ThreadHelper.ThrowIfNotOnUIThread();
 			var selection = Package.GetGlobalService(typeof(SVsShellMonitorSelection)) as IVsMonitorSelection;
@@ -318,7 +350,6 @@ namespace Gipper.ProjectWindow
 				documentFrame.Show();
 			}
 		}
-
 		#endregion
 	}
 }

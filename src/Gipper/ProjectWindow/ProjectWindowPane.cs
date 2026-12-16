@@ -1,7 +1,10 @@
 using System;
 using System.Runtime.InteropServices;
 
+using Gipper.FilterWindow;
+
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.VisualStudio.Threading;
 
 namespace Gipper.ProjectWindow
@@ -15,7 +18,7 @@ namespace Gipper.ProjectWindow
 	{
 		#region fields
 		private SolutionFileIndex _index;
-		private ProjectWindowControl _control;
+		private FilterWindowControl _control;
 		#endregion
 
 		#region constructors
@@ -44,7 +47,8 @@ namespace Gipper.ProjectWindow
 			// The package's factory tracks this work, so Visual Studio waits for it (or cancels it) on shutdown.
 			JoinableTaskFactory joinableTaskFactory = (Package as AsyncPackage)?.JoinableTaskFactory ?? ThreadHelper.JoinableTaskFactory;
 			_index = new SolutionFileIndex(joinableTaskFactory);
-			_control = new ProjectWindowControl(_index, joinableTaskFactory);
+			_control = new FilterWindowControl(new ProjectWindowModel(_index), joinableTaskFactory,
+				() => Frame as IVsWindowFrame, isPopup: false);
 			Content = _control;
 		}
 

@@ -1,4 +1,4 @@
-using Gipper.ProjectWindow;
+using Gipper.FilterWindow;
 using Xunit;
 
 namespace Gipper.Tests.ProjectWindow
