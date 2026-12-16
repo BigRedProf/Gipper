@@ -4,35 +4,49 @@ using Microsoft.CodeAnalysis.Text;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Classification;
 using Microsoft.VisualStudio.Text.Tagging;
-using Microsoft.VisualStudio.Utilities;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel.Composition;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CSharp = Microsoft.CodeAnalysis.CSharp;
 using VB = Microsoft.CodeAnalysis.VisualBasic;
-using Gipper._2015.Classifiers.GipperClassifier.ClassificationFormatDefinitions;
 using Gipper.Taggers;
-using System.Diagnostics;
 
 namespace Gipper._2015.Classifiers.GipperClassifier
 {
 	/// <summary>
-	/// This is a modified version of the semantic colorizer from:
-	/// https://github.com/hicknhack-software/semantic-colorizer
+	/// Base for Gipper's Roslyn-based syntax-styling tagger. Originally adapted from the semantic colorizer at
+	/// https://github.com/hicknhack-software/semantic-colorizer.
 	/// </summary>
+	/// <remarks>
+	/// The editor calls <see cref="GetTags"/> on the UI thread while it lays out lines, so that method must never
+	/// wait for Roslyn: Roslyn may itself need the UI thread to build the semantic model, and waiting deadlocks
+	/// Visual Studio. Instead the whole document is classified on a background thread, <see cref="GetTags"/> serves
+	/// the most recent finished result (translated forward through any edits made since), and
+	/// <see cref="TagsChanged"/> tells the editor to ask again when a newer result is ready.
+	/// </remarks>
 	internal abstract class GipperTaggerBase : ITagger<IClassificationTag>
 	{
-		private readonly ITextBuffer _theBuffer;
-		private Cache _cache;
-#pragma warning disable CS0067
+		// Pause after an edit before re-classifying, so typing does not start a full analysis per keystroke.
+		private static readonly TimeSpan RecomputeDelay = TimeSpan.FromMilliseconds(150);
+
+		private readonly ITextBuffer _buffer;
+		private readonly object _gate = new object();
+
+		// Most recent finished result. Replaced wholesale, never mutated, so readers need no lock.
+		private volatile TagResult _latest;
+
+		// The snapshot currently being classified, and how to cancel it. Guarded by _gate.
+		private ITextSnapshot _pendingSnapshot;
+		private CancellationTokenSource _pendingCancellation;
+
 		public event EventHandler<SnapshotSpanEventArgs> TagsChanged;
-#pragma warning restore CS0067
 
 		public GipperTaggerBase(ITextBuffer buffer, IClassificationTypeRegistryService registry)
 		{
-			_theBuffer = buffer;
+			_buffer = buffer;
 		}
 
 		public abstract IClassificationType GetClassificationType(ClassifierContext classifierContext);
@@ -40,70 +54,124 @@ namespace Gipper._2015.Classifiers.GipperClassifier
 		public IEnumerable<ITagSpan<IClassificationTag>> GetTags(NormalizedSnapshotSpanCollection spans)
 		{
 			if(spans.Count == 0)
-			{
 				return Enumerable.Empty<ITagSpan<IClassificationTag>>();
-			}
-			if(_cache == null || _cache.Snapshot != spans[0].Snapshot)
+
+			ITextSnapshot snapshot = spans[0].Snapshot;
+			TagResult latest = _latest;
+
+			if(latest == null || latest.Snapshot != snapshot)
+				StartClassifying(snapshot);
+
+			if(latest == null)
+				return Enumerable.Empty<ITagSpan<IClassificationTag>>();
+
+			return GetTagsFromResult(latest, snapshot, spans);
+		}
+
+		private static IEnumerable<ITagSpan<IClassificationTag>> GetTagsFromResult(
+			TagResult result, ITextSnapshot snapshot, NormalizedSnapshotSpanCollection spans)
+		{
+			bool sameSnapshot = result.Snapshot == snapshot;
+
+			foreach(ITagSpan<IClassificationTag> tag in result.Tags)
 			{
-				// this makes me feel dirty, but otherwise it will not
-				// work reliably, as TryGetSemanticModel() often will return false
-				// should make this into a completely async process somehow
-				var task = Cache.Resolve(_theBuffer, spans[0].Snapshot);
+				// Tags from an older snapshot are moved forward through the edits since, so styling stays in
+				// place while the new classification is computed instead of flickering off on every keystroke.
+				SnapshotSpan span = sameSnapshot ? tag.Span : tag.Span.TranslateTo(snapshot, SpanTrackingMode.EdgeExclusive);
+
+				if(span.IsEmpty || !spans.IntersectsWith(span))
+					continue;
+
+				yield return sameSnapshot ? tag : new TagSpan<IClassificationTag>(span, tag.Tag);
+			}
+		}
+
+		private void StartClassifying(ITextSnapshot snapshot)
+		{
+			CancellationToken cancellationToken;
+
+			lock(_gate)
+			{
+				if(_pendingSnapshot == snapshot)
+					return;
+
+				_pendingCancellation?.Cancel();
+				_pendingCancellation = new CancellationTokenSource();
+				_pendingSnapshot = snapshot;
+				cancellationToken = _pendingCancellation.Token;
+			}
+
+			// Task.Run moves all of the work, including Roslyn, off the UI thread.
+			_ = Task.Run(async () =>
+			{
 				try
 				{
-					task.Wait();
+					// Only delay re-classification after an edit; the first result should appear right away.
+					if(_latest != null)
+						await Task.Delay(RecomputeDelay, cancellationToken).ConfigureAwait(false);
+
+					TagResult result = await ClassifyAsync(snapshot, cancellationToken).ConfigureAwait(false);
+					if(result == null || cancellationToken.IsCancellationRequested)
+						return;
+
+					_latest = result;
+					TagsChanged?.Invoke(this, new SnapshotSpanEventArgs(new SnapshotSpan(snapshot, 0, snapshot.Length)));
 				}
-				catch(Exception)
+				catch(OperationCanceledException)
 				{
-					// TODO: report this to someone.
-					return Enumerable.Empty<ITagSpan<IClassificationTag>>();
+					// A newer snapshot superseded this one.
 				}
-				_cache = task.Result;
-				if(_cache == null)
+				catch(Exception ex)
 				{
-					// TODO: report this to someone.
-					return Enumerable.Empty<ITagSpan<IClassificationTag>>();
+					Debug.WriteLine($"Gipper tagger failed to classify: {ex}");
 				}
-			}
-			return GetTagsImpl(_cache, spans);
+				finally
+				{
+					lock(_gate)
+					{
+						if(_pendingSnapshot == snapshot)
+							_pendingSnapshot = null;
+					}
+				}
+			}, cancellationToken);
 		}
 
-		private IEnumerable<ITagSpan<IClassificationTag>> GetTagsImpl(
-				Cache doc,
-				NormalizedSnapshotSpanCollection spans)
+		private async Task<TagResult> ClassifyAsync(ITextSnapshot snapshot, CancellationToken cancellationToken)
 		{
-			var snapshot = spans[0].Snapshot;
-
-			IEnumerable<ClassifiedSpan> classifiedSpans =
-				GetClassifiedSpansInSpans(doc.Workspace, doc.SemanticModel, spans);
-
-			ClassifierContext classifierContext = new ClassifierContext();
-			foreach(var id in classifiedSpans)
+			Document document = snapshot.GetOpenDocumentInCurrentContextWithChanges();
+			if(document == null)
 			{
-				var node = GetExpression(doc.SyntaxRoot.FindNode(id.TextSpan));
-				var symbol = doc.SemanticModel.GetSymbolInfo(node).Symbol;
-				if(symbol == null)
-					symbol = doc.SemanticModel.GetDeclaredSymbol(node);
-				string text = snapshot.GetText(id.TextSpan);
-				ClassifiedSpanInfo classifiedSpanInfo = new ClassifiedSpanInfo(id, node, symbol, text);
-				classifierContext.SetNextInfo(classifiedSpanInfo);
-				IClassificationType classificationType = GetClassificationType(classifierContext);
-				Debug.WriteLine($"Node={node.GetType().Name},Parent={node.Parent?.GetType().Name},ClassificationType={id.ClassificationType},Symbol={symbol?.Kind},TextRng={id.TextSpan.ToString()},Text={text},CT={classificationType}");
-				if(classificationType != null)
-					yield return id.TextSpan.ToTagSpan(snapshot, classificationType);
+				// Not a Roslyn document (e.g. Razor .cshtml returns null).
+				return null;
 			}
-		}
 
-		private bool IsSpecialType(ISymbol symbol)
-		{
-			var type = (INamedTypeSymbol) symbol;
-			return type.SpecialType != SpecialType.None;
-		}
+			SemanticModel semanticModel = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+			SyntaxNode syntaxRoot = await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
+			if(semanticModel == null || syntaxRoot == null)
+				return null;
 
-		private bool IsExtensionMethod(ISymbol symbol)
-		{
-			var method = (IMethodSymbol) symbol;
-			return method.IsExtensionMethod;
+			IEnumerable<ClassifiedSpan> classifiedSpans = await Classifier.GetClassifiedSpansAsync(
+				document, TextSpan.FromBounds(0, snapshot.Length), cancellationToken).ConfigureAwait(false);
+
+			// ClassifierContext remembers the previous span, so spans must be visited in document order.
+			var tags = new List<ITagSpan<IClassificationTag>>();
+			var classifierContext = new ClassifierContext();
+			foreach(ClassifiedSpan classifiedSpan in classifiedSpans.OrderBy(s => s.TextSpan.Start))
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+
+				SyntaxNode node = GetExpression(syntaxRoot.FindNode(classifiedSpan.TextSpan));
+				ISymbol symbol = semanticModel.GetSymbolInfo(node, cancellationToken).Symbol
+					?? semanticModel.GetDeclaredSymbol(node, cancellationToken);
+				string text = snapshot.GetText(classifiedSpan.TextSpan);
+
+				classifierContext.SetNextInfo(new ClassifiedSpanInfo(classifiedSpan, node, symbol, text));
+				IClassificationType classificationType = GetClassificationType(classifierContext);
+				if(classificationType != null)
+					tags.Add(classifiedSpan.TextSpan.ToTagSpan(snapshot, classificationType));
+			}
+
+			return new TagResult(snapshot, tags);
 		}
 
 		private SyntaxNode GetExpression(SyntaxNode node)
@@ -123,54 +191,17 @@ namespace Gipper._2015.Classifiers.GipperClassifier
 			return node;
 		}
 
-		private IEnumerable<ClassifiedSpan> GetClassifiedSpansInSpans(
-				Workspace workspace, SemanticModel model,
-				NormalizedSnapshotSpanCollection spans)
+		/// <summary>The tags computed for one snapshot of the buffer.</summary>
+		private sealed class TagResult
 		{
-			var comparer = StringComparer.InvariantCultureIgnoreCase;
-			var classifiedSpans =
-				spans.SelectMany(span =>
-				{
-					var textSpan = TextSpan.FromBounds(span.Start, span.End);
-					return Classifier.GetClassifiedSpans(model, textSpan, workspace);
-				});
-
-			return classifiedSpans;
-		}
-
-		private class Cache
-		{
-			public Workspace Workspace { get; private set; }
-			public Document Document { get; private set; }
-			public SemanticModel SemanticModel { get; private set; }
-			public SyntaxNode SyntaxRoot { get; private set; }
-			public ITextSnapshot Snapshot { get; private set; }
-
-			private Cache() { }
-
-			public static async Task<Cache> Resolve(ITextBuffer buffer, ITextSnapshot snapshot)
+			public TagResult(ITextSnapshot snapshot, IReadOnlyList<ITagSpan<IClassificationTag>> tags)
 			{
-				var workspace = buffer.GetWorkspace();
-				var document = snapshot.GetOpenDocumentInCurrentContextWithChanges();
-				if(document == null)
-				{
-					// Razor cshtml returns a null document for some reason.
-					return null;
-				}
-
-				// the ConfigureAwait() calls are important,
-				// otherwise we'll deadlock VS
-				var semanticModel = await document.GetSemanticModelAsync().ConfigureAwait(false);
-				var syntaxRoot = await document.GetSyntaxRootAsync().ConfigureAwait(false);
-				return new Cache
-				{
-					Workspace = workspace,
-					Document = document,
-					SemanticModel = semanticModel,
-					SyntaxRoot = syntaxRoot,
-					Snapshot = snapshot
-				};
+				Snapshot = snapshot;
+				Tags = tags;
 			}
+
+			public ITextSnapshot Snapshot { get; }
+			public IReadOnlyList<ITagSpan<IClassificationTag>> Tags { get; }
 		}
 	}
 }

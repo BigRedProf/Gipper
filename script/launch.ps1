@@ -40,7 +40,7 @@ $vs = Get-GipperVisualStudio
 $ide = Get-GipperIdePath -VisualStudio $vs
 $devenv = Join-Path $ide 'devenv.exe'
 $vsixInstaller = Join-Path $ide 'VSIXInstaller.exe'
-$vsix = Join-Path $repoRoot "bin\$Configuration\AnyCPU\Gipper\Gipper.vsix"
+$vsix = Join-Path $repoRoot "src\Gipper\bin\$Configuration\net472\Gipper.vsix"
 
 if (-not $Path)
 {
@@ -70,6 +70,17 @@ foreach ($instance in $experimental)
 	$process = Get-Process -Id $instance.ProcessId -ErrorAction SilentlyContinue
 	if (-not $process)
 	{
+		continue
+	}
+
+	# A HUNG experimental instance (e.g. a deadlocked build of Gipper) can never
+	# process the close request, so it is killed instead. It is a sandbox; the only
+	# thing lost is whatever state the hang already made unreachable.
+	if (-not $process.Responding)
+	{
+		Write-Host "  devenv $($process.Id) is not responding; killing it"
+		$process.Kill()
+		$null = $process.WaitForExit(30000)
 		continue
 	}
 

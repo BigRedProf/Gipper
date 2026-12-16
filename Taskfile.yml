@@ -45,11 +45,9 @@ tasks:
     silent: true
 
   restore:
-    desc: Restore NuGet packages (packages.config, into ./Packages)
+    desc: Restore NuGet packages
     cmds:
-      # RestorePackagesConfig is required: the project still uses
-      # packages.config, which MSBuild's restore target skips by default.
-      - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Restore /p:RestorePackagesConfig=true'
+      - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Restore'
 
   build:
     desc: Build the extension and its .vsix (fast inner loop)
@@ -76,10 +74,10 @@ tasks:
       - '{{.PWSH}} script/launch.ps1 -Configuration ${BRP_DOTNET_CONFIGURATION:-Debug} {{.CLI_ARGS}}'
 
   clean:
-    desc: Remove build outputs (bin/ and obj/ at the repository root)
+    desc: Remove build outputs (src/Gipper/bin and src/Gipper/obj)
     cmds:
       - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Clean /p:Configuration=${BRP_DOTNET_CONFIGURATION:-Debug}'
-      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force bin, obj -ErrorAction SilentlyContinue"
+      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force src/Gipper/bin, src/Gipper/obj -ErrorAction SilentlyContinue"
 
   doctor:
     desc: Tool and version diagnostics (checks Task, PowerShell, Visual Studio/MSBuild)
@@ -92,6 +90,6 @@ tasks:
 # exercise the feature in the experimental instance.
 #
 # publish/release — Gipper is not published to the Visual Studio Marketplace.
-# The .vsix in bin/<Configuration>/AnyCPU/Gipper/ can be installed into the
+# The .vsix in src/Gipper/bin/<Configuration>/net472/ can be installed into the
 # everyday Visual Studio by double-clicking it.
 # -----------------------------------------------------------------------------

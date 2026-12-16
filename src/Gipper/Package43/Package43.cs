@@ -1,32 +1,40 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
-using System.Runtime.InteropServices;
 using System.ComponentModel.Design;
-using Microsoft.Win32;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.VisualStudio;
-using Microsoft.VisualStudio.Shell.Interop;
-using Microsoft.VisualStudio.OLE.Interop;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 
 using EnvDTE;
 using EnvDTE80;
 
+using Task = System.Threading.Tasks.Task;
+
 
 namespace Gipper
 {
-	public class Package43 : Package
+	/// <summary>
+	/// Base class for Gipper's package: an <see cref="AsyncPackage"/>, so Visual Studio can load it
+	/// on a background thread, with helpers for registering commands and tool windows.
+	/// </summary>
+	public abstract class Package43 : AsyncPackage
 	{
 		// static fields
 		static private DTE2 _dte;
+
+		// fields
+		private OleMenuCommandService _menuCommandService;
+
 
 		// static properties
 		static public DTE2 Dte
 		{
 			get
 			{
+				ThreadHelper.ThrowIfNotOnUIThread();
+
 				if(_dte == null)
 					_dte = (DTE2) Package.GetGlobalService(typeof(DTE));
 
@@ -35,30 +43,39 @@ namespace Gipper
 		}
 
 
-		// virtual protected methods
-		virtual protected void AddCommand(uint cmdId, GipperCommand command)
+		// AsyncPackage methods
+		protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
 		{
-			OleMenuCommandService menuCommandService = (OleMenuCommandService) GetService(typeof(IMenuCommandService));
+			await base.InitializeAsync(cancellationToken, progress);
 
-			CommandID commandId = new CommandID(GuidList.guidGipperPackageCmdSet, (int) cmdId);
-			MenuCommand menuCommand = new MenuCommand(
-				(sender, e) => 
-				{
-					command.Execute();
-				}, 
-				commandId
-			);
-			menuCommandService.AddCommand(menuCommand);
+			// Fetch the menu command service while still allowed off the UI thread.
+			_menuCommandService = await GetServiceAsync(typeof(IMenuCommandService)) as OleMenuCommandService
+				?? throw new InvalidOperationException("Visual Studio did not provide the menu command service.");
 		}
 
-		virtual protected void AddToolWindow(uint cmdId, Type toolWindowPaneType)
-		{
-			OleMenuCommandService menuCommandService = (OleMenuCommandService) GetService(typeof(IMenuCommandService));
 
+		// protected methods
+		protected void AddCommand(uint cmdId, GipperCommand command)
+		{
 			CommandID commandId = new CommandID(GuidList.guidGipperPackageCmdSet, (int) cmdId);
 			MenuCommand menuCommand = new MenuCommand(
 				(sender, e) =>
 				{
+					command.Execute();
+				},
+				commandId
+			);
+			_menuCommandService.AddCommand(menuCommand);
+		}
+
+		protected void AddToolWindow(uint cmdId, Type toolWindowPaneType)
+		{
+			CommandID commandId = new CommandID(GuidList.guidGipperPackageCmdSet, (int) cmdId);
+			MenuCommand menuCommand = new MenuCommand(
+				(sender, e) =>
+				{
+					ThreadHelper.ThrowIfNotOnUIThread();
+
 					ToolWindowPane pane = FindToolWindow(
 						toolWindowPaneType,
 						0, // the first, and only, instance of this tool window
@@ -69,8 +86,7 @@ namespace Gipper
 				},
 				commandId
 			);
-			menuCommandService.AddCommand(menuCommand);
+			_menuCommandService.AddCommand(menuCommand);
 		}
 	}
 }
-
