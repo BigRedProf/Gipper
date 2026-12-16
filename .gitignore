@@ -17,3 +17,6 @@
 
 # BigRedProf: per-developer environment overrides (Task loads this before .env)
 .env.local
+
+# BigRedProf: deployment packages and backups (task package / task deploy)
+/artifacts/

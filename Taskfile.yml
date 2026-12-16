@@ -73,11 +73,28 @@ tasks:
     cmds:
       - '{{.PWSH}} script/launch.ps1 -Configuration ${BRP_DOTNET_CONFIGURATION:-Debug} {{.CLI_ARGS}}'
 
+  package:
+    desc: Build Release and stage the .vsix under artifacts/deploy
+    deps: [restore]
+    cmds:
+      - '{{.PWSH}} script/package.ps1'
+
+  deploy:
+    # Installs into the EVERYDAY Visual Studio, replacing the Gipper you use daily.
+    # Refuses to run while any Visual Studio is open, experimental instances
+    # included (it is never closed for you),
+    # and backs up the installed extension to artifacts/deploy-backups first.
+    # Same shape as SuperTaskbar's package/deploy.
+    desc: Build Release and install it into your everyday Visual Studio (close all VS windows first)
+    deps: [package]
+    cmds:
+      - '{{.PWSH}} script/deploy.ps1'
+
   clean:
-    desc: Remove build outputs (src/Gipper/bin and src/Gipper/obj)
+    desc: Remove build outputs, deployment packages and deployment backups
     cmds:
       - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Clean /p:Configuration=${BRP_DOTNET_CONFIGURATION:-Debug}'
-      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force src/Gipper/bin, src/Gipper/obj -ErrorAction SilentlyContinue"
+      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force src/Gipper/bin, src/Gipper/obj, artifacts -ErrorAction SilentlyContinue"
 
   doctor:
     desc: Tool and version diagnostics (checks Task, PowerShell, Visual Studio/MSBuild)
@@ -90,6 +107,5 @@ tasks:
 # exercise the feature in the experimental instance.
 #
 # publish/release — Gipper is not published to the Visual Studio Marketplace.
-# The .vsix in src/Gipper/bin/<Configuration>/net472/ can be installed into the
-# everyday Visual Studio by double-clicking it.
+# `task deploy` installs it into your own everyday Visual Studio.
 # -----------------------------------------------------------------------------
