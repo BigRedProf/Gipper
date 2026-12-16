@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.ComponentModel.Design;
+using System.Threading;
 using Microsoft.Win32;
 
 using Microsoft.VisualStudio;
@@ -16,6 +17,8 @@ using Microsoft.VisualStudio.TextManager.Interop;
 
 using EnvDTE;
 using EnvDTE80;
+
+using Task = System.Threading.Tasks.Task;
 
 
 namespace Gipper
@@ -32,16 +35,18 @@ namespace Gipper
 	/// </summary>
 	// This attribute tells the PkgDef creation utility (CreatePkgDef.exe) that this class is
 	// a package.
-	[PackageRegistration(UseManagedResourcesOnly = true)]
-	// This attribute is used to register the information needed to show this package
-	// in the Help/About dialog of Visual Studio.
-	[InstalledProductRegistration("#110", "#112", "1.0", IconResourceID = 400)]
+	// AllowsBackgroundLoading lets Visual Studio load it off the UI thread (it is an AsyncPackage).
+	[PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 	// This attribute is needed to let the shell know that this package exposes some menus.
 	[ProvideMenuResource("Menus.ctmenu", 1)]
 	// This attribute registers a tool window exposed by this package.
-	[ProvideToolWindow(typeof(MyToolWindow))]
 	[ProvideToolWindow(typeof(OpenFilesToolWindowPane))]
 	[ProvideToolWindow(typeof(FileNavigatorToolWindowPane))]
+	[ProvideToolWindow(typeof(Gipper.ProjectWindow.ProjectWindowPane), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.SolutionExplorer)]
+	// A popup: floats, and is not reopened when Visual Studio restarts.
+	[ProvideToolWindow(typeof(Gipper.UniversalSymbols.UniversalSymbolsPane), Style = VsDockStyle.Float, Transient = true, Width = 800, Height = 500)]
+	// Docked on the left (with the Toolbox), meant to stay open beside the editor.
+	[ProvideToolWindow(typeof(Gipper.FileSymbols.FileSymbolsPane), Style = VsDockStyle.Tabbed, Window = ToolWindowGuids80.Toolbox)]
 	[Guid(GuidList.guidGipperPackagePkgString)]
 	public sealed class GipperPackage : Package43
 	{
@@ -70,11 +75,15 @@ namespace Gipper
 		/// <summary>
 		/// Initialization of the package; this method is called right after the package is sited, so this is the place
 		/// where you can put all the initialization code that rely on services provided by VisualStudio.
+		/// Visual Studio may call it on a background thread.
 		/// </summary>
-		protected override void Initialize()
+		protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
 		{
-			Debug.WriteLine (string.Format(CultureInfo.CurrentCulture, "Entering Initialize() of: {0}", this.ToString()));
-			base.Initialize();
+			Debug.WriteLine (string.Format(CultureInfo.CurrentCulture, "Entering InitializeAsync() of: {0}", this.ToString()));
+			await base.InitializeAsync(cancellationToken, progress);
+
+			// Everything below touches DTE, COM services or WinForms, which all require the UI thread.
+			await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
 			// HACKHACK: Gipper isn't installing correctly on some Windows 7 machines, so remove perf counters for now.
 			// register performance counters
@@ -106,6 +115,12 @@ namespace Gipper
 			// Add our tool windows
 			AddToolWindow(PkgCmdIDList.cmdidGipperOpenFilesToolWindow, typeof(OpenFilesToolWindowPane));
 			AddToolWindow(PkgCmdIDList.cmdidGipperFileNavigatorWindow, typeof(FileNavigatorToolWindowPane));
+			AddToolWindow(PkgCmdIDList.cmdidGipperProjectWindow, typeof(Gipper.ProjectWindow.ProjectWindowPane),
+				pane => ((Gipper.ProjectWindow.ProjectWindowPane) pane).StartNewSearch());
+			AddToolWindow(PkgCmdIDList.cmdidGipperUniversalSymbols, typeof(Gipper.UniversalSymbols.UniversalSymbolsPane),
+				pane => ((Gipper.UniversalSymbols.UniversalSymbolsPane) pane).StartNewSearch());
+			AddToolWindow(PkgCmdIDList.cmdidGipperFileSymbols, typeof(Gipper.FileSymbols.FileSymbolsPane),
+				pane => ((Gipper.FileSymbols.FileSymbolsPane) pane).StartNewSearch());
 		}
 		#endregion
 

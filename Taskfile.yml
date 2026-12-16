@@ -1,0 +1,118 @@
+# Gipper repository task graph — the authoritative build definition.
+#
+#   Install Task:                       winget install Task.Task
+#   List tasks:                         task --list
+#   Everything required before merging: task verify
+#   Build, install and launch in VS:    task launch
+#
+# Task IS the orchestration layer. The simple verbs are defined directly here;
+# only genuinely complex, multi-step behavior lives in script/*.ps1, which Task
+# invokes in its own process. Run `task doctor` to check your toolchain.
+#
+# Gipper is a .NET Framework Visual Studio extension (VSIX). It builds with the
+# MSBuild that ships inside Visual Studio 2026+, NOT `dotnet build` -- the VSSDK
+# targets that produce the .vsix only run under full MSBuild. script/msbuild.ps1
+# finds that MSBuild via vswhere, since it is not on PATH. MSBuild switches are
+# written /t: and /p: (not -t: -p:) because `pwsh -File` splits "-t:Build" into
+# two arguments before the script ever sees it.
+#
+# NOTE: YAML forbids tab indentation, so this file uses spaces. That is the one
+# deliberate exception to the repository's tabs-everywhere rule.
+version: '3'
+
+# Run each task at most once per invocation, so shared prerequisites (restore,
+# build) never run twice in one command.
+run: once
+
+# Layered environment for genuine per-developer PREFERENCES only. Task's dotenv
+# is first-file-wins, so the gitignored local override is listed first. A
+# missing .env.local is fine. The build TARGET is authoritative below in vars.
+dotenv: ['.env.local', '.env']
+
+vars:
+  # Authoritative build target. The solution lives under src/.
+  TARGET: 'src/Gipper.sln'
+
+  # pwsh invocation for the scripts. -ExecutionPolicy Bypass is process-scoped
+  # (it does not change machine policy) and keeps a fresh agent/CI shell from
+  # failing with "running scripts is disabled".
+  PWSH: 'pwsh -NoProfile -ExecutionPolicy Bypass -File'
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds: [task --list]
+    silent: true
+
+  restore:
+    desc: Restore NuGet packages
+    cmds:
+      - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Restore'
+
+  build:
+    desc: Build the extension and its .vsix (fast inner loop)
+    deps: [restore]
+    cmds:
+      - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Build /p:Configuration=${BRP_DOTNET_CONFIGURATION:-Debug}'
+
+  test:
+    # Unit tests for the Visual Studio-independent code (tests/Gipper.Tests).
+    # Editor and UI behavior still needs a manual check: `task launch`.
+    desc: Run unit tests (no rebuild)
+    deps: [build]
+    cmds:
+      - dotnet test tests/Gipper.Tests/Gipper.Tests.csproj -c ${BRP_DOTNET_CONFIGURATION:-Debug} --nologo --no-build --no-restore
+
+  verify:
+    desc: Everything required before merging (the canonical success criterion)
+    cmds:
+      - task: build
+      - task: test
+
+  launch:
+    # The inner development loop: build, then install into the Visual Studio
+    # EXPERIMENTAL instance (a sandboxed copy, so a broken build cannot harm the
+    # everyday Visual Studio) and start it. Closes a running experimental
+    # instance first. Extra arguments go to script/launch.ps1, e.g.
+    #   task launch -- -Path C:\code\some\Other.sln
+    desc: 'Build, install into the VS experimental instance, and launch it (like F5)'
+    deps: [build]
+    cmds:
+      - '{{.PWSH}} script/launch.ps1 -Configuration ${BRP_DOTNET_CONFIGURATION:-Debug} {{.CLI_ARGS}}'
+
+  package:
+    desc: Build Release and stage the .vsix under artifacts/deploy
+    deps: [restore]
+    cmds:
+      - '{{.PWSH}} script/package.ps1'
+
+  deploy:
+    # Installs into the EVERYDAY Visual Studio, replacing the Gipper you use daily.
+    # Refuses to run while any Visual Studio is open, experimental instances
+    # included (it is never closed for you),
+    # and backs up the installed extension to artifacts/deploy-backups first.
+    # Same shape as SuperTaskbar's package/deploy.
+    desc: Build Release and install it into your everyday Visual Studio (close all VS windows first)
+    deps: [package]
+    cmds:
+      - '{{.PWSH}} script/deploy.ps1'
+
+  clean:
+    desc: Remove build outputs, test outputs, deployment packages and backups
+    cmds:
+      - '{{.PWSH}} script/msbuild.ps1 {{.TARGET}} /t:Clean /p:Configuration=${BRP_DOTNET_CONFIGURATION:-Debug}'
+      - pwsh -NoProfile -Command "Remove-Item -Recurse -Force src/Gipper/bin, src/Gipper/obj, tests/Gipper.Tests/bin, tests/Gipper.Tests/obj, artifacts -ErrorAction SilentlyContinue"
+
+  doctor:
+    desc: Tool and version diagnostics (checks Task, PowerShell, Visual Studio/MSBuild)
+    cmds: ['{{.PWSH}} script/doctor.ps1']
+
+# -----------------------------------------------------------------------------
+# NOT DEFINED HERE, DELIBERATELY
+#
+# UI tests — editor and tool-window behavior is tested by hand: `task launch`,
+# then exercise the feature in the experimental instance.
+#
+# publish/release — Gipper is not published to the Visual Studio Marketplace.
+# `task deploy` installs it into your own everyday Visual Studio.
+# -----------------------------------------------------------------------------
