@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 using CSharp = Microsoft.CodeAnalysis.CSharp;
 using VB = Microsoft.CodeAnalysis.VisualBasic;
 using Gipper._2015.Classifiers.GipperClassifier.ClassificationFormatDefinitions;
-using SemanticColorizer;
+using Gipper.Taggers;
 using System.Diagnostics;
 
 namespace Gipper._2015.Classifiers.GipperClassifier
